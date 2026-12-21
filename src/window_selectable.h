@@ -22,6 +22,7 @@
 #include <functional>
 #include "window_base.h"
 #include "window_help.h"
+#include "point.h"
 
 /**
  * Window Selectable class.
@@ -117,6 +118,14 @@ protected:
 	int scroll_progress = 0;
 
 	int wrap_limit = 2;
+
+	/**
+	 * Mouse and touch: hovering selects the item under the pointer, a click on
+	 * empty space doesn't confirm. Only runs when the pointer moved or clicked,
+	 * so a resting mouse never fights the keyboard.
+	 */
+	void UpdateMouse();
+	Point last_mouse_pos;
 };
 
 inline void Window_Selectable::SetItemMax(int value) {

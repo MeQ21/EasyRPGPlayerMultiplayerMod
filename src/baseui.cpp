@@ -111,6 +111,10 @@ Game_ConfigVideo BaseUi::GetConfig() const {
 	return cfg;
 }
 
+bool BaseUi::IsOutsideGameArea(const Point& pos) {
+	return pos.x < 0 || pos.y < 0 || pos.x >= Player::screen_width || pos.y >= Player::screen_height;
+}
+
 bool BaseUi::ChangeDisplaySurfaceResolution(int new_width, int new_height) {
 	if (new_width == current_display_mode.width && new_height == current_display_mode.height) {
 		return true;

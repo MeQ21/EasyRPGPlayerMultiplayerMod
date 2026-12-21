@@ -16,6 +16,7 @@
  */
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include "game_config.h"
@@ -549,6 +550,7 @@ bool Sdl3Ui::ProcessEvents() {
 	// Reset Mouse scroll
 	keys[Input::Keys::MOUSE_SCROLLUP] = false;
 	keys[Input::Keys::MOUSE_SCROLLDOWN] = false;
+	ApplyPendingMouseButtons();
 #endif
 
 	// Poll SDL events and process them
@@ -936,22 +938,131 @@ void Sdl3Ui::ProcessMouseWheelEvent(SDL_Event& evnt) {
 #endif
 }
 
+namespace {
+#if defined(USE_MOUSE) && defined(SUPPORT_MOUSE)
+	constexpr Input::Keys::InputKey kMouseButtonKeys[] = {
+		Input::Keys::MOUSE_LEFT, Input::Keys::MOUSE_MIDDLE, Input::Keys::MOUSE_RIGHT
+	};
+#endif
+}
+
+Point Sdl3Ui::WindowToSurface(float x, float y, bool render_coordinates) const {
+	if (viewport.w <= 0 || viewport.h <= 0 || !main_surface) {
+		return Point(-1, -1);
+	}
+	if (!render_coordinates) {
+		x -= viewport.x;
+		y -= viewport.y;
+	}
+	return Point(
+		static_cast<int>(std::floor(x * main_surface->width() / viewport.w)),
+		static_cast<int>(std::floor(y * main_surface->height() / viewport.h)));
+}
+
+void Sdl3Ui::MouseButtonDown(int button) {
+#if defined(USE_MOUSE) && defined(SUPPORT_MOUSE)
+	auto& state = mouse_buttons[button];
+	if (state.release_pending || state.released_unread) {
+		// Fast double click: let the game see the button go up first
+		state.press_pending = true;
+		return;
+	}
+	keys[kMouseButtonKeys[button]] = true;
+	state.unread = true;
+#else
+	(void) button;
+#endif
+}
+
+void Sdl3Ui::MouseButtonUp(int button) {
+#if defined(USE_MOUSE) && defined(SUPPORT_MOUSE)
+	auto& state = mouse_buttons[button];
+	if (state.press_pending) {
+		state.press_pending = false;
+		return;
+	}
+	if (!keys[kMouseButtonKeys[button]]) {
+		return;
+	}
+	if (state.unread) {
+		// Down and up before the game looked: keep it down for one game frame
+		state.release_pending = true;
+		return;
+	}
+	keys[kMouseButtonKeys[button]] = false;
+	state.released_unread = true;
+#else
+	(void) button;
+#endif
+}
+
+void Sdl3Ui::ApplyPendingMouseButtons() {
+#if defined(USE_MOUSE) && defined(SUPPORT_MOUSE)
+	if (!game_keys_read) {
+		return;
+	}
+	game_keys_read = false;
+	for (size_t button = 0; button < mouse_buttons.size(); ++button) {
+		auto& state = mouse_buttons[button];
+		state.unread = false;
+		state.released_unread = false;
+		if (state.release_pending) {
+			state.release_pending = false;
+			keys[kMouseButtonKeys[button]] = false;
+			state.released_unread = true;
+		} else if (state.press_pending) {
+			state.press_pending = false;
+			keys[kMouseButtonKeys[button]] = true;
+			state.unread = true;
+		}
+	}
+#endif
+}
+
 void Sdl3Ui::ProcessMouseButtonEvent(SDL_Event& evnt) {
 #if defined(USE_MOUSE) && defined(SUPPORT_MOUSE)
-	// Ignore Finger (touch) events here
+	// Ignore Finger (touch) events here, ProcessFingerEvent handles them
 	if (evnt.button.which == SDL_TOUCH_MOUSEID)
 		return;
 
+	int button = -1;
 	switch (evnt.button.button) {
 	case SDL_BUTTON_LEFT:
-		keys[Input::Keys::MOUSE_LEFT] = evnt.button.down;
+		button = 0;
 		break;
 	case SDL_BUTTON_MIDDLE:
-		keys[Input::Keys::MOUSE_MIDDLE] = evnt.button.down;
+		button = 1;
 		break;
 	case SDL_BUTTON_RIGHT:
-		keys[Input::Keys::MOUSE_RIGHT] = evnt.button.down;
+		button = 2;
 		break;
+	}
+	if (button < 0) {
+		return;
+	}
+	// Browsers follow every tap with an emulated mouse click; the tap already
+	// counted, so a single tap must not turn into a double click.
+	if (last_finger_ticks != 0 && SDL_GetTicks() - last_finger_ticks < 800) {
+		return;
+	}
+
+	// A click can arrive before any motion event: take the position from the click
+	SDL_Event converted = evnt;
+	const bool render_coordinates = SDL_ConvertEventToRenderCoordinates(sdl_renderer, &converted);
+	const Point pos = WindowToSurface(converted.button.x, converted.button.y, render_coordinates);
+	if (viewport.w > 0 && viewport.h > 0) {
+		mouse_focus = true;
+		mouse_pos = pos;
+	}
+
+	if (evnt.button.down) {
+		// A press over the chat panel (or off the picture) is never a game key
+		if (!IsOutsideGameArea(pos)) {
+			MouseButtonDown(button);
+		}
+	} else {
+		// A release always goes through, so a button can't get stuck
+		MouseButtonUp(button);
 	}
 #else
 	/* unused */
@@ -1036,6 +1147,34 @@ void Sdl3Ui::ProcessFingerEvent(SDL_Event& evnt) {
 			return;
 		}
 	}
+
+#if defined(USE_MOUSE) && defined(SUPPORT_MOUSE)
+	// On touch screens the first finger acts as the left mouse button, so a tap
+	// works like a click (confirm, menus, click to walk) and holding follows it.
+	last_finger_ticks = SDL_GetTicks();
+	if (viewport.w > 0 && viewport.h > 0) {
+		int win_w = 0, win_h = 0;
+		SDL_GetWindowSizeInPixels(sdl_window, &win_w, &win_h);
+		const Point pos = WindowToSurface(evnt.tfinger.x * win_w, evnt.tfinger.y * win_h, false);
+		if (evnt.type == SDL_EVENT_FINGER_DOWN) {
+			if (!primary_finger_down && !IsOutsideGameArea(pos)) {
+				primary_finger_down = true;
+				primary_finger = evnt.tfinger.fingerID;
+				mouse_focus = true;
+				mouse_pos = pos;
+				MouseButtonDown(0);
+			}
+		} else if (primary_finger_down && evnt.tfinger.fingerID == primary_finger) {
+			if (evnt.type != SDL_EVENT_FINGER_CANCELED) {
+				mouse_pos = pos;
+			}
+			if (evnt.type != SDL_EVENT_FINGER_MOTION) {
+				primary_finger_down = false;
+				MouseButtonUp(0);
+			}
+		}
+	}
+#endif
 
 #if defined(USE_TOUCH) && defined(SUPPORT_TOUCH)
 	int xw = viewport.w;
@@ -1137,6 +1276,8 @@ void Sdl3Ui::ResetKeys() {
 	for (size_t i = 0; i < keys.size(); i++) {
 		keys[i] = false;
 	}
+	mouse_buttons = {};
+	primary_finger_down = false;
 }
 
 #if defined(USE_KEYBOARD) && defined(SUPPORT_KEYBOARD)

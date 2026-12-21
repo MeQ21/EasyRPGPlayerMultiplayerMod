@@ -27,6 +27,7 @@ namespace Settings
 	bool teleportDirections = false;
 	bool pathDebugging = false;
 	bool mapInfoDisplay = false;
+	bool clickToWalk = true;
 	int chatBubbleFadeFrames = 60;
 	int chatBubbleFramesBeforeFade = 60;
 	int chatBubbleFloatSpeed = 4;
@@ -116,7 +117,8 @@ namespace Settings
 			{ "Offscreen arrows", "Show arrows at screen edges pointing to offscreen players", SettingType::Switch, &offscreenArrows },
 			{ "Teleport directions", "Show the destination of teleport events", SettingType::Switch, &teleportDirections },
 			{ "Path debugging", "Show path distances on passable tiles and X on impassable tiles", SettingType::Switch, &pathDebugging },
-			{ "Map and tile info", "Show the current map ID and your tile coordinates", SettingType::Switch, &mapInfoDisplay }
+			{ "Map and tile info", "Show the current map ID and your tile coordinates", SettingType::Switch, &mapInfoDisplay },
+			{ "Click to walk", "Click or tap the map to walk there; double click to use what is there", SettingType::Switch, &clickToWalk }
 		};
 		return items;
 	}
@@ -196,7 +198,8 @@ namespace Settings
 					{ "Offscreen arrows", { "Flechas fuera de pantalla", "Muestra flechas en los bordes hacia jugadores fuera de pantalla" } },
 					{ "Teleport directions", { "Direcciones de teletransporte", "Muestra el destino de los eventos de teletransporte" } },
 					{ "Path debugging", { "Depuración de rutas", "Muestra distancias alcanzables y casillas no transitables" } },
-					{ "Map and tile info", { "Información de mapa y casilla", "Muestra el ID del mapa actual y tus coordenadas de casilla" } }
+					{ "Map and tile info", { "Información de mapa y casilla", "Muestra el ID del mapa actual y tus coordenadas de casilla" } },
+					{ "Click to walk", { "Clic para caminar", "Haz clic o toca el mapa para caminar; doble clic para usar lo que hay" } }
 				} },
 				{ "ru", {
 					{ "SFX sync", { "Синхр. звуков (SFX)", "Позволяет слышать звуковые эффекты других игроков" } },
@@ -219,7 +222,8 @@ namespace Settings
 					{ "Offscreen arrows", { "Стрелки за экраном", "Показывать стрелки у краёв экрана к игрокам вне экрана" } },
 					{ "Teleport directions", { "Направления телепортации", "Показывать место назначения событий телепортации" } },
 					{ "Path debugging", { "Отладка пути", "Показывать достижимые расстояния и непроходимые клетки" } },
-					{ "Map and tile info", { "Информация о карте и клетке", "Показывать ID карты и координаты вашей клетки" } }
+					{ "Map and tile info", { "Информация о карте и клетке", "Показывать ID карты и координаты вашей клетки" } },
+					{ "Click to walk", { "Ходьба по клику", "Нажмите на карту, чтобы идти туда; двойной клик — использовать то, что там" } }
 				} }
 			};
 			return translations;

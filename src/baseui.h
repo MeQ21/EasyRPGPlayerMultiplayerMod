@@ -176,6 +176,15 @@ public:
 	 */
 	std::array<Input::TouchInput, 5>& GetTouchInput();
 
+	/** Called by the input source each time the game has read the key states. */
+	void NotifyGameKeysRead();
+
+	/**
+	 * @return whether a surface position is off the game picture (for example
+	 * over the integrated chat panel). Mouse input there is not for the game.
+	 */
+	static bool IsOutsideGameArea(const Point& pos);
+
 	BitmapRef const& GetDisplaySurface() const;
 	BitmapRef& GetDisplaySurface();
 
@@ -324,6 +333,9 @@ protected:
 	/** Touch inputs for up to five finger */
 	std::array<Input::TouchInput, 5> touch_input;
 
+	/** Set when the game read the key states since the UI last looked. */
+	bool game_keys_read = false;
+
 	/** State of the 5 fingers (true touched, false not) */
 	std::array<bool, 5> finger_input;
 
@@ -413,6 +425,10 @@ inline const Input::AnalogInput& BaseUi::GetAnalogInput() const {
 
 inline std::array<Input::TouchInput, 5>& BaseUi::GetTouchInput() {
 	return touch_input;
+}
+
+inline void BaseUi::NotifyGameKeysRead() {
+	game_keys_read = true;
 }
 
 inline bool BaseUi::RenderFps() const {

@@ -21,12 +21,76 @@
 #include "input.h"
 #include "util_macro.h"
 #include "bitmap.h"
+#include "baseui.h"
+#include "main_data.h"
+#include "system.h"
 
 constexpr int arrow_animation_frames = 20;
 
 // Constructor
 Window_Selectable::Window_Selectable(int ix, int iy, int iwidth, int iheight) :
-	Window_Base(ix, iy, iwidth, iheight) { }
+	Window_Base(ix, iy, iwidth, iheight), last_mouse_pos(Input::GetMousePosition()) { }
+
+namespace {
+	bool IsKeyboardConfirmTriggered() {
+		using Input::Keys::InputKey;
+		for (InputKey key : { Input::Keys::Z, Input::Keys::SPACE, Input::Keys::RETURN,
+				Input::Keys::SELECT, Input::Keys::JOY_A }) {
+			if (Input::IsRawKeyTriggered(key)) {
+				return true;
+			}
+		}
+		return false;
+	}
+}
+
+void Window_Selectable::UpdateMouse() {
+#if defined(USE_MOUSE_OR_TOUCH) && defined(SUPPORT_MOUSE_OR_TOUCH)
+	const Point mouse = Input::GetMousePosition();
+	const bool clicked = Input::IsRawKeyTriggered(Input::Keys::MOUSE_LEFT);
+	const bool moved = mouse.x != last_mouse_pos.x || mouse.y != last_mouse_pos.y;
+	last_mouse_pos = mouse;
+	if ((!moved && !clicked) || !IsVisible() || IsOpeningOrClosing()
+			|| BaseUi::IsOutsideGameArea(mouse)) {
+		return;
+	}
+
+	// Ask the window where it would draw the cursor for each visible item, so
+	// every menu (columns, scrolled lists, choices) works without its own code.
+	const int first = GetTopRow() * column_max;
+	const int last = std::min(item_max, first + GetPageItemMax());
+	const int saved_index = index;
+	int hit = -1;
+	for (int i = first; i < last && hit < 0; ++i) {
+		index = i;
+		UpdateCursorRect();
+		const Rect& rect = GetCursorRect();
+		const int left = GetX() + GetBorderX() + rect.x;
+		const int top = GetY() + GetBorderY() + rect.y;
+		if (rect.width > 0 && rect.height > 0
+				&& mouse.x >= left && mouse.x < left + rect.width
+				&& mouse.y >= top && mouse.y < top + rect.height) {
+			hit = i;
+		}
+	}
+	index = saved_index;
+	UpdateCursorRect();
+
+	if (hit >= 0) {
+		if (hit != index) {
+			Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Cursor));
+			index = hit;
+			UpdateCursorRect();
+			if (help_window != nullptr) {
+				UpdateHelp();
+			}
+		}
+	} else if (clicked && !IsKeyboardConfirmTriggered()) {
+		// Clicking empty space must not confirm whatever is highlighted
+		Input::triggered.reset(Input::DECISION);
+	}
+#endif
+}
 
 void Window_Selectable::CreateContents() {
 	int w = std::max(0, width - border_x * 2);
@@ -150,6 +214,8 @@ void Window_Selectable::Update() {
 				UpdateCursorRect();
 			}
 		}
+
+		UpdateMouse();
 
 		int old_index = index;
 

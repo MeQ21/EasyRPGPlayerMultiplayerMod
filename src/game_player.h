@@ -177,6 +177,39 @@ private:
 	bool UpdateAirship();
 	void UpdateVehicleActions();
 
+	/**
+	 * Click (or tap) to walk. A click plans a route with the engine's own
+	 * collision check and the normal movement code walks it step by step, so
+	 * encounters, touch events and step counts work like walking with the arrows.
+	 * Double click: walk there and use what is there. Hold: follow the pointer.
+	 * Any key cancels it. Multiplayer setting "Click to walk".
+	 */
+	/** @{ */
+	void UpdateClickWalk();
+	bool PlanClickPath(int target_x, int target_y);
+	void BuildStraightPath(int target_x, int target_y);
+	void StartClickWalk(int target_x, int target_y, bool interact);
+	void OnClickStep(bool moved);
+	void FinishClickWalk();
+	void ClearClickWalk();
+	void ClickInteract();
+
+	std::vector<int> click_path;
+	int click_target_x = 0;
+	int click_target_y = 0;
+	int click_face_dir = -1;
+	int click_map_id = 0;
+	bool click_active = false;
+	bool click_interact = false;
+	bool click_following = false;
+	bool click_replanned = false;
+	bool click_straight = false;
+	int click_hold_frames = 0;
+	int click_frame = 0;
+	int click_last_frame = -1000;
+	int click_count = 0;
+	/** @} */
+
 	TeleportTarget teleport_target;
 	int last_encounter_idx = 0;
 };

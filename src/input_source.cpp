@@ -52,6 +52,7 @@ std::unique_ptr<Input::Source> Input::Source::Create(
 
 void Input::UiSource::DoUpdate(bool system_only) {
 	keystates = DisplayUi->GetKeyStates();
+	DisplayUi->NotifyGameKeysRead();
 
 	pressed_buttons = {};
 

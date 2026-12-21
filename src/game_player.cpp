@@ -42,6 +42,9 @@
 #include <algorithm>
 #include <cmath>
 #include "scene_gameover.h"
+#include "baseui.h"
+#include "multiplayer/settings.h"
+#include "multiplayer/teleport_finder.h"
 
 //Multiplayer mod:
 #include "multiplayer/connection.h"
@@ -344,7 +347,20 @@ void Game_Player::UpdateNextMovementAction() {
 			move_dir = Up;
 			break;
 	}
+	// Click to walk: arrow keys always win, otherwise take the next planned step
+	bool click_step = false;
 	if (move_dir >= 0) {
+		if (click_active) {
+			ClearClickWalk();
+		}
+	} else if (click_active && !click_path.empty()) {
+		move_dir = click_path.front();
+		click_step = true;
+	}
+
+	if (move_dir >= 0) {
+		const int old_x = GetX();
+		const int old_y = GetY();
 		SetThrough((Player::debug_flag && Input::IsPressed(Input::DEBUG_THROUGH)) || data()->move_route_through);
 		Move(move_dir);
 		ResetThrough();
@@ -353,6 +369,12 @@ void Game_Player::UpdateNextMovementAction() {
 			int front_y = Game_Map::YwithDirection(GetY(), GetDirection());
 			CheckEventTriggerThere({lcf::rpg::EventPage::Trigger_touched, lcf::rpg::EventPage::Trigger_collision}, front_x, front_y, false);
 		}
+		if (click_step) {
+			OnClickStep(GetX() != old_x || GetY() != old_y);
+		}
+	} else if (click_active && IsStopping() && !Game_Map::IsAnyEventStarting()) {
+		// Arrived (the route is used up)
+		FinishClickWalk();
 	}
 
 	if (IsStopping()) {
@@ -385,6 +407,7 @@ void Game_Player::UpdateMovement(int amount) {
 }
 
 void Game_Player::Update() {
+	UpdateClickWalk();
 	Game_Character::Update();
 
 	if (IsStopping()) {
@@ -453,6 +476,331 @@ bool Game_Player::CheckActionEvent() {
 
 bool Game_Player::TriggerActionEvent() {
 	return CheckActionEvent();
+}
+
+namespace {
+	constexpr int kClickDoubleFrames = 24;
+	constexpr int kClickHoldFrames = 12;
+	constexpr size_t kClickSearchLimit = 12000;
+	constexpr int kClickStraightSteps = 200;
+
+	struct ClickFacingSearch {
+		int x;
+		int y;
+		int mask = Multiplayer::kAnyFacingMask;
+	};
+
+	void MatchClickFacing(const Multiplayer::ActiveTeleport& teleport, void* context) {
+		auto& search = *static_cast<ClickFacingSearch*>(context);
+		if (Game_Map::RoundX(teleport.event_x) == search.x && Game_Map::RoundY(teleport.event_y) == search.y) {
+			search.mask &= teleport.facing_mask;
+		}
+	}
+
+	// Doors that only work while the hero faces a certain way: which sides the
+	// target tile may be entered (or faced) from.
+	int GetClickTargetFacingMask(int x, int y) {
+		ClickFacingSearch search{ x, y };
+		Multiplayer::GetActiveTeleports(&MatchClickFacing, &search);
+		Multiplayer::GetActiveSameMapTeleports(&MatchClickFacing, &search);
+		return search.mask != 0 ? search.mask : Multiplayer::kAnyFacingMask;
+	}
+
+	int WrappedDelta(int from, int to, int size, bool loops) {
+		int delta = to - from;
+		if (loops && size > 0) {
+			delta = Utils::PositiveModulo(delta + size / 2, size) - size / 2;
+		}
+		return delta;
+	}
+}
+
+void Game_Player::ClearClickWalk() {
+	click_path.clear();
+	click_active = false;
+	click_interact = false;
+	click_following = false;
+	click_replanned = false;
+	click_straight = false;
+	click_face_dir = -1;
+}
+
+bool Game_Player::PlanClickPath(int target_x, int target_y) {
+	click_path.clear();
+	click_face_dir = -1;
+	click_straight = false;
+
+	const int w = Game_Map::GetTilesX();
+	const int h = Game_Map::GetTilesY();
+	if (w <= 0 || h <= 0 || !Game_Map::IsValid(target_x, target_y)) {
+		return false;
+	}
+	const int start = GetY() * w + GetX();
+
+	// Tiles with a touch or collision event (doors, teleports) are avoided unless
+	// they are the clicked tile, so a route never walks through a door by accident.
+	std::vector<uint8_t> avoid(static_cast<size_t>(w) * h, 0);
+	for (const Game_Event& ev : Game_Map::GetEvents()) {
+		const auto trigger = ev.GetTrigger();
+		if (!ev.IsActive() || !trigger.has_value()
+				|| (*trigger != lcf::rpg::EventPage::Trigger_touched && *trigger != lcf::rpg::EventPage::Trigger_collision)) {
+			continue;
+		}
+		const int ex = ev.GetX();
+		const int ey = ev.GetY();
+		if (Game_Map::IsValid(ex, ey) && !(ex == target_x && ey == target_y)) {
+			avoid[ey * w + ex] = 1;
+		}
+	}
+
+	const int facing_mask = GetClickTargetFacingMask(target_x, target_y);
+	std::vector<int8_t> came(static_cast<size_t>(w) * h);
+	std::vector<int> queue;
+	// First try to reach the target from the side its door needs, then from anywhere
+	for (int pass = 0; pass < 2; ++pass) {
+		const int mask = pass == 0 ? facing_mask : Multiplayer::kAnyFacingMask;
+		if (pass == 1 && facing_mask == Multiplayer::kAnyFacingMask) {
+			break;
+		}
+		std::fill(came.begin(), came.end(), static_cast<int8_t>(-1));
+		queue.clear();
+		came[start] = 4;
+		queue.push_back(start);
+		int found = -1;
+		int best_adjacent = -1;
+		int adjacent_dir = -1;
+		for (size_t qi = 0; qi < queue.size() && qi < kClickSearchLimit; ++qi) {
+			const int x = queue[qi] % w;
+			const int y = queue[qi] / w;
+			if (x == target_x && y == target_y) {
+				found = queue[qi];
+				break;
+			}
+			for (int d : { Up, Right, Down, Left }) {
+				const int nx = Game_Map::XwithDirection(x, d);
+				const int ny = Game_Map::YwithDirection(y, d);
+				const bool into_target = nx == target_x && ny == target_y;
+				if (into_target && (mask & (1 << d)) == 0) {
+					continue;
+				}
+				if (into_target && best_adjacent < 0) {
+					// Closest tile next to the target, for targets you can't stand on
+					best_adjacent = queue[qi];
+					adjacent_dir = d;
+				}
+				if (!Game_Map::IsValid(nx, ny)) {
+					continue;
+				}
+				const int ni = ny * w + nx;
+				if (came[ni] != -1 || avoid[ni]) {
+					continue;
+				}
+				if (!Game_Map::CheckWay(*this, x, y, nx, ny)) {
+					continue;
+				}
+				came[ni] = static_cast<int8_t>(d);
+				queue.push_back(ni);
+			}
+		}
+
+		const int goal = found >= 0 ? found : best_adjacent;
+		if (goal < 0) {
+			continue;
+		}
+		for (int i = goal; i != start;) {
+			const int d = came[i];
+			click_path.push_back(d);
+			const int back = (d + 2) % 4;
+			i = Game_Map::YwithDirection(i / w, back) * w + Game_Map::XwithDirection(i % w, back);
+		}
+		std::reverse(click_path.begin(), click_path.end());
+		if (found < 0) {
+			// Walk next to it and bump into it, like walking into it with the arrows
+			click_face_dir = adjacent_dir;
+			click_path.push_back(adjacent_dir);
+		}
+		return true;
+	}
+	return false;
+}
+
+void Game_Player::BuildStraightPath(int target_x, int target_y) {
+	click_path.clear();
+	click_face_dir = -1;
+	click_straight = true;
+	int dx = WrappedDelta(GetX(), target_x, Game_Map::GetTilesX(), Game_Map::LoopHorizontal());
+	int dy = WrappedDelta(GetY(), target_y, Game_Map::GetTilesY(), Game_Map::LoopVertical());
+	while ((dx != 0 || dy != 0) && static_cast<int>(click_path.size()) < kClickStraightSteps) {
+		if (std::abs(dx) >= std::abs(dy)) {
+			click_path.push_back(dx > 0 ? Right : Left);
+			dx += dx > 0 ? -1 : 1;
+		} else {
+			click_path.push_back(dy > 0 ? Down : Up);
+			dy += dy > 0 ? -1 : 1;
+		}
+	}
+}
+
+void Game_Player::StartClickWalk(int target_x, int target_y, bool interact) {
+	click_target_x = target_x;
+	click_target_y = target_y;
+	click_interact = interact;
+	click_replanned = false;
+	click_map_id = Game_Map::GetMapId();
+	if (!PlanClickPath(target_x, target_y)) {
+		BuildStraightPath(target_x, target_y);
+	}
+	click_active = true;
+}
+
+void Game_Player::OnClickStep(bool moved) {
+	if (click_path.empty()) {
+		return;
+	}
+	if (moved) {
+		click_path.erase(click_path.begin());
+		return;
+	}
+	if (click_path.size() == 1 && click_face_dir >= 0) {
+		// The final bump into the clicked thing: touch events already ran
+		click_path.clear();
+		FinishClickWalk();
+		return;
+	}
+	if (!click_straight && !click_replanned) {
+		// Someone walked into the way: plan again, once
+		click_replanned = true;
+		const bool interact = click_interact;
+		if (PlanClickPath(click_target_x, click_target_y)) {
+			click_interact = interact;
+			return;
+		}
+	}
+	// Blocked for good: stay facing the way, after a double click use what blocked us
+	if (click_interact) {
+		ClickInteract();
+	}
+	ClearClickWalk();
+}
+
+void Game_Player::FinishClickWalk() {
+	if (click_face_dir >= 0 && GetDirection() != click_face_dir) {
+		SetDirection(click_face_dir);
+		UpdateFacing();
+	}
+	const bool interact = click_interact;
+	ClearClickWalk();
+	if (interact) {
+		ClickInteract();
+	}
+}
+
+void Game_Player::ClickInteract() {
+	// Doors first (touch events in front), then what the confirm key does
+	if (TriggerTouchEventInFront()) {
+		return;
+	}
+	if (!GetOnOffVehicle()) {
+		CheckActionEvent();
+	}
+}
+
+void Game_Player::UpdateClickWalk() {
+	++click_frame;
+	if (!Settings::clickToWalk) {
+		if (click_active) {
+			ClearClickWalk();
+		}
+		click_count = 0;
+		return;
+	}
+
+	const bool event_busy = Game_Map::GetInterpreter().IsRunning() || Game_Map::IsAnyEventStarting();
+	if (click_active && (Game_Map::GetMapId() != click_map_id || IsMoveRouteOverwritten() || event_busy
+			|| Input::dir4 != 0 || Input::IsTriggered(Input::CANCEL)
+			|| (Input::IsTriggered(Input::DECISION) && !Input::IsRawKeyTriggered(Input::Keys::MOUSE_LEFT)))) {
+		ClearClickWalk();
+	}
+
+	const bool pressed = Input::IsRawKeyPressed(Input::Keys::MOUSE_LEFT);
+	const bool triggered = Input::IsRawKeyTriggered(Input::Keys::MOUSE_LEFT);
+	if (!pressed) {
+		click_hold_frames = 0;
+		if (click_following) {
+			// Letting go stops after the current step
+			ClearClickWalk();
+		}
+	}
+
+	const Point mouse = Input::GetMousePosition();
+	const bool can_walk = !Game_Message::IsMessageActive() && !event_busy && !IsPaused()
+		&& !IsMoveRouteOverwritten() && !InVehicle() && !IsBoardingOrUnboarding() && !IsFlying()
+		&& !IsMenuCalling() && !BaseUi::IsOutsideGameArea(mouse);
+	if (!can_walk || !pressed) {
+		// Otherwise the click stays a normal confirm (advances messages)
+		return;
+	}
+
+	// Tile under the pointer. The display position is in 1/16 pixels.
+	int render_ox = 0;
+	int render_oy = 0;
+	if (Player::game_config.fake_resolution.Get()) {
+		render_ox = std::max(0, (Player::screen_width - std::max(Game_Map::GetTilesX(), 20) * TILE_SIZE) / 2);
+		render_oy = std::max(0, (Player::screen_height - std::max(Game_Map::GetTilesY(), 15) * TILE_SIZE) / 2);
+	}
+	const int px = Game_Map::GetDisplayX() / TILE_SIZE + mouse.x - render_ox;
+	const int py = Game_Map::GetDisplayY() / TILE_SIZE + mouse.y - render_oy;
+	if (px < 0 && !Game_Map::LoopHorizontal()) return;
+	if (py < 0 && !Game_Map::LoopVertical()) return;
+	const int tx = Game_Map::RoundX(Utils::PositiveModulo(px, Game_Map::GetTilesX() * TILE_SIZE) / TILE_SIZE);
+	const int ty = Game_Map::RoundY(Utils::PositiveModulo(py, Game_Map::GetTilesY() * TILE_SIZE) / TILE_SIZE);
+	if (!Game_Map::IsValid(tx, ty) || (!Game_Map::LoopHorizontal() && px >= Game_Map::GetTilesX() * TILE_SIZE)
+			|| (!Game_Map::LoopVertical() && py >= Game_Map::GetTilesY() * TILE_SIZE)) {
+		return;
+	}
+
+	if (triggered) {
+		// A walking click must not also talk to whatever we're facing
+		Input::triggered.reset(Input::DECISION);
+
+		const bool second = click_count == 1 && click_frame - click_last_frame <= kClickDoubleFrames;
+		click_count = second ? 2 : 1;
+		click_last_frame = click_frame;
+		click_hold_frames = 0;
+		click_following = false;
+
+		if (tx == GetX() && ty == GetY()) {
+			// A click on your own tile stops you (a double click uses what is here)
+			ClearClickWalk();
+			if (second) {
+				ClickInteract();
+			}
+			return;
+		}
+		StartClickWalk(tx, ty, second);
+		return;
+	}
+
+	// Holding: follow the pointer, planning again whenever its tile changes
+	if (++click_hold_frames > kClickHoldFrames) {
+		if (!click_following) {
+			click_following = true;
+			click_interact = false;
+			click_count = 0;
+		}
+		if (!click_active || tx != click_target_x || ty != click_target_y) {
+			if (tx == GetX() && ty == GetY()) {
+				click_path.clear();
+				click_target_x = tx;
+				click_target_y = ty;
+				click_active = true;
+				click_map_id = Game_Map::GetMapId();
+			} else {
+				StartClickWalk(tx, ty, false);
+			}
+			click_following = true;
+		}
+	}
 }
 
 bool Game_Player::TriggerTouchEventInFront() {

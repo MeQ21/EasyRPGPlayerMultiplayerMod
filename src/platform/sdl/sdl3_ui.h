@@ -24,6 +24,7 @@
 #include "system.h"
 
 #include <SDL3/SDL.h>
+#include <array>
 
 extern "C" {
 	union SDL_Event;
@@ -111,6 +112,34 @@ private:
 	void ProcessFingerEvent(SDL_Event & evnt);
 
 	/** @} */
+
+	/**
+	 * Mouse buttons (and the first finger on a touch screen, which acts as the
+	 * left button) go through these so a click shorter than one game frame is
+	 * never lost: a release is held back until the game has seen the press, and
+	 * a new press right after a release waits until the game saw the release.
+	 */
+	/** @{ */
+	void MouseButtonDown(int button);
+	void MouseButtonUp(int button);
+	void ApplyPendingMouseButtons();
+	/** Converts a window position (in render coordinates if possible) to the main surface. */
+	Point WindowToSurface(float x, float y, bool render_coordinates) const;
+	/** @} */
+
+	struct MouseButtonState {
+		bool unread = false;           // pressed, but the game hasn't read it yet
+		bool released_unread = false;  // released, but the game hasn't read it yet
+		bool release_pending = false;  // release waits for the game to see the press
+		bool press_pending = false;    // press waits for the game to see the release
+	};
+	std::array<MouseButtonState, 3> mouse_buttons = {};
+
+	/** Finger that currently acts as the left mouse button (touch screens). */
+	bool primary_finger_down = false;
+	SDL_FingerID primary_finger = 0;
+	/** Time of the last finger event: browsers send a fake mouse click after a tap. */
+	Uint64 last_finger_ticks = 0;
 
 	/**
 	 * Sets app icon.

@@ -107,6 +107,10 @@ Input::ButtonMappingArray Input::GetDefaultButtonMappings() {
 		{MOUSE_LEFT, Keys::MOUSE_LEFT},
 		{MOUSE_RIGHT, Keys::MOUSE_RIGHT},
 		{MOUSE_MIDDLE, Keys::MOUSE_MIDDLE},
+		// Left click confirms (advances messages, picks menu items), right click
+		// cancels or opens the menu. A tap on a touch screen is a left click.
+		{DECISION, Keys::MOUSE_LEFT},
+		{CANCEL, Keys::MOUSE_RIGHT},
 		{SCROLL_UP, Keys::MOUSE_SCROLLUP},
 		{SCROLL_DOWN, Keys::MOUSE_SCROLLDOWN},
 #endif
