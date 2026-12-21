@@ -455,6 +455,12 @@ bool Game_Player::TriggerActionEvent() {
 	return CheckActionEvent();
 }
 
+bool Game_Player::TriggerTouchEventInFront() {
+	const int front_x = Game_Map::XwithDirection(GetX(), GetDirection());
+	const int front_y = Game_Map::YwithDirection(GetY(), GetDirection());
+	return CheckEventTriggerThere({lcf::rpg::EventPage::Trigger_touched, lcf::rpg::EventPage::Trigger_collision}, front_x, front_y, false);
+}
+
 bool Game_Player::CheckEventTriggerHere(TriggerSet triggers, bool triggered_by_decision_key, bool face_player) {
 	if (InAirship()) {
 		return false;

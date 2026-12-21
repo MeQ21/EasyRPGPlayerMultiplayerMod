@@ -49,7 +49,16 @@ struct ActiveTeleport {
 	int target_x = 0;
 	/** Destination Y position in tiles. */
 	int target_y = 0;
+	/**
+	 * Bit mask of hero facing directions (1 << Game_Character::Up, ...) that
+	 * reach the Teleport command. Doors often wrap the teleport in a
+	 * "hero is facing up" conditional branch. 0xF means any direction.
+	 */
+	int facing_mask = 0xF;
 };
+
+/** Facing mask that allows every direction. */
+constexpr int kAnyFacingMask = 0xF;
 
 using ActiveTeleportCallback = void (*)(const ActiveTeleport&, void*);
 
@@ -66,8 +75,10 @@ std::vector<ActiveTeleport> GetActiveTeleports();
 /**
  * Builds shortest distances from every reachable tile to the supplied target
  * tile, including same-map teleport shortcuts, using the fixed path buffer.
+ * target_facing_mask restricts which directions the target tile may be
+ * entered (or faced) from, so the hero arrives facing the way the event needs.
  */
-void BuildPaths(int x, int y);
+void BuildPaths(int x, int y, int target_facing_mask = kAnyFacingMask);
 
 /**
  * Returns the stored path distance for a tile, wrapping coordinates by map size.

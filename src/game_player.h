@@ -64,6 +64,12 @@ public:
 	bool TriggerActionEvent();
 
 	/**
+	 * Runs touch/collision events on the tile in front of the player, the same
+	 * check a blocked move from real input does (not started by the decision key).
+	 */
+	bool TriggerTouchEventInFront();
+
+	/**
 	 * Sets the map, position and direction that the game player must have after the teleport is over
 	 *
 	 * @param map_id Id of the target map

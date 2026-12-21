@@ -51,6 +51,8 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -143,6 +145,18 @@ bool IsPathStepAllowed(
 		&& Game_Map::IsPassableTile(&player, direction_bit, from_x, from_y);
 }
 
+int DirectionFromOffset(int dx, int dy) {
+	return dx > 0 ? Game_Character::Right
+		: dx < 0 ? Game_Character::Left
+		: dy > 0 ? Game_Character::Down
+		: Game_Character::Up;
+}
+
+// Whether stepping (or facing) along dx/dy satisfies a teleport facing mask.
+bool IsFacingAllowed(int facing_mask, int dx, int dy) {
+	return (facing_mask & (1 << DirectionFromOffset(dx, dy))) != 0;
+}
+
 struct TeleportDirectionLabel {
 	std::unique_ptr<Nametags::NametagSprite> sprite;
 	std::string text;
@@ -158,6 +172,7 @@ struct TeleportGroup {
 	int target_map_id = 0;
 	int event_x = 0;
 	int event_y = 0;
+	int facing_mask = Multiplayer::kAnyFacingMask;
 	double screen_x = 0.0;
 	double screen_y = 0.0;
 	int top_screen_y = 0;
@@ -168,6 +183,7 @@ struct TeleportPathState {
 	int map_id = 0;
 	int event_x = 0;
 	int event_y = 0;
+	int facing_mask = Multiplayer::kAnyFacingMask;
 	bool auto_walk = false;
 	bool show_line = true;
 	bool auto_walk_ignore_initial_input = false;
@@ -301,6 +317,7 @@ std::vector<TeleportGroup> GroupAdjacentTeleports(
 		group.target_map_id = teleports[seed].target_map_id;
 		group.event_x = teleports[seed].event_x;
 		group.event_y = teleports[seed].event_y;
+		group.facing_mask = teleports[seed].facing_mask;
 		int top_screen_y = std::numeric_limits<int>::max();
 		double total_x = 0.0;
 		double total_y = 0.0;
@@ -311,6 +328,7 @@ std::vector<TeleportGroup> GroupAdjacentTeleports(
 				group.label_id = teleport.event_id;
 				group.event_x = teleport.event_x;
 				group.event_y = teleport.event_y;
+				group.facing_mask = teleport.facing_mask;
 			}
 
 			const int screen_x = GetClosestWrappedCoordinate(
@@ -521,7 +539,7 @@ bool IsPassableByPlayer(int x, int y) {
 	return passable;
 }
 
-void BuildPaths(int x, int y) {
+void BuildPaths(int x, int y, int target_facing_mask) {
 	path_buffer.values.fill(kUnreachablePathDistance);
 
 	const int map_width = Game_Map::GetTilesX();
@@ -562,7 +580,9 @@ void BuildPaths(int x, int y) {
 			ForEachNeighborWithDirection(current_x, current_y,
 				[&](int neighbor_x, int neighbor_y, int offset_x, int offset_y) {
 				const uint32_t neighbor_distance = path_buffer.values[get_index(neighbor_x, neighbor_y)];
+				const bool entering_target = neighbor_x == x && neighbor_y == y;
 				if (neighbor_distance < kQueuedTileFlag
+					&& (!entering_target || IsFacingAllowed(target_facing_mask, offset_x, offset_y))
 					&& IsPathStepAllowed(
 						*Main_Data::game_player,
 						current_x, current_y, neighbor_x, neighbor_y,
@@ -583,6 +603,8 @@ void BuildPaths(int x, int y) {
 			[&](int neighbor_x, int neighbor_y, int offset_x, int offset_y) {
 			const size_t neighbor_index = get_index(neighbor_x, neighbor_y);
 			if (path_buffer.values[neighbor_index] != kUnreachablePathDistance
+				|| (current_index == start_index
+					&& !IsFacingAllowed(target_facing_mask, -offset_x, -offset_y))
 				|| !IsPathTilePassable(neighbor_x, neighbor_y, x, y)
 				|| !IsPathStepAllowed(
 					*Main_Data::game_player,
@@ -630,8 +652,33 @@ void VisitActiveTeleports(bool same_map_only, ActiveTeleportCallback callback, v
 			continue;
 		}
 
+		// Open conditional branches as (indent, facing mask). Branches that
+		// don't test the hero's facing allow every direction.
+		std::vector<std::pair<int, int>> branches;
 		for (const lcf::rpg::EventCommand& com : page->event_commands) {
-			if (com.code != static_cast<int32_t>(lcf::rpg::EventCommand::Code::Teleport)
+			using Code = lcf::rpg::EventCommand::Code;
+			const bool else_branch = com.code == static_cast<int32_t>(Code::ElseBranch);
+			while (!branches.empty() && branches.back().first >= com.indent) {
+				if (else_branch && branches.back().first == com.indent) {
+					if (branches.back().second != kAnyFacingMask) {
+						branches.back().second = kAnyFacingMask & ~branches.back().second;
+					}
+					break;
+				}
+				branches.pop_back();
+			}
+			if (com.code == static_cast<int32_t>(Code::ConditionalBranch)) {
+				int mask = kAnyFacingMask;
+				const auto& p = com.parameters;
+				if (p.size() >= 3 && p[0] == 6 && p[1] == Game_Character::CharPlayer
+					&& !(Player::IsPatchManiac() && p.size() >= 5 && (p[3] != 0 || p[4] == 1))
+					&& p[2] >= Game_Character::Up && p[2] <= Game_Character::Left) {
+					mask = 1 << p[2];
+				}
+				branches.emplace_back(com.indent, mask);
+				continue;
+			}
+			if (com.code != static_cast<int32_t>(Code::Teleport)
 				|| com.parameters.size() < 3) {
 				continue;
 			}
@@ -645,6 +692,12 @@ void VisitActiveTeleports(bool same_map_only, ActiveTeleportCallback callback, v
 			teleport.target_map_id = com.parameters[0];
 			teleport.target_x = com.parameters[1];
 			teleport.target_y = com.parameters[2];
+			for (const auto& branch : branches) {
+				teleport.facing_mask &= branch.second;
+			}
+			if (teleport.facing_mask == 0) {
+				teleport.facing_mask = kAnyFacingMask;
+			}
 			if ((teleport.target_map_id == current_map_id) == same_map_only) {
 				callback(teleport, context);
 			}
@@ -729,6 +782,8 @@ bool FindWalkingPathSuccessor(
 		const uint32_t neighbor_distance = GetPathDistance(neighbor_x, neighbor_y);
 		if (found || neighbor_distance >= kQueuedTileFlag
 			|| neighbor_distance + 1 != distance
+			|| (neighbor_x == target_x && neighbor_y == target_y
+				&& !IsFacingAllowed(teleport_path.facing_mask, offset_x, offset_y))
 			|| !IsPathStepAllowed(player, x, y, neighbor_x, neighbor_y,
 				offset_x, offset_y,
 				IsSpecialPathTile(neighbor_x, neighbor_y, target_x, target_y))) {
@@ -737,10 +792,7 @@ bool FindWalkingPathSuccessor(
 		successor_x = neighbor_x;
 		successor_y = neighbor_y;
 		if (successor_direction) {
-			*successor_direction = offset_x > 0 ? Game_Character::Right
-				: offset_x < 0 ? Game_Character::Left
-				: offset_y > 0 ? Game_Character::Down
-				: Game_Character::Up;
+			*successor_direction = DirectionFromOffset(offset_x, offset_y);
 		}
 		found = true;
 	});
@@ -775,8 +827,10 @@ bool TryAutoWalkDirection(
 
 	const int target_x = Game_Map::RoundX(teleport_path.event_x);
 	const int target_y = Game_Map::RoundY(teleport_path.event_y);
+	// Bump first like real input: many doors are touch events that ignore
+	// the decision key ("started by decision key" branch does nothing).
 	if (IsSpecialPathTile(next_x, next_y, target_x, target_y)
-		&& player.TriggerActionEvent()) {
+		&& (player.TriggerTouchEventInFront() || player.TriggerActionEvent())) {
 		ResetAutoWalkRecovery();
 		if (next_x == target_x && next_y == target_y) {
 			teleport_path.auto_walk = false;
@@ -884,7 +938,31 @@ void UpdateTeleportAutoWalk(Game_Player& player) {
 		return;
 	}
 	if (distance == 0) {
-		player.TriggerActionEvent();
+		if (teleport_path.facing_mask & (1 << player.GetFacing())) {
+			player.TriggerActionEvent();
+			teleport_path.auto_walk = false;
+			return;
+		}
+		// Standing on the target but facing the wrong way (e.g. a door that
+		// only opens while facing up): turn and press, or step off so the
+		// path can walk back in from the needed side.
+		for (int direction = Game_Character::Up; direction <= Game_Character::Left; ++direction) {
+			if ((teleport_path.facing_mask & (1 << direction)) == 0) {
+				continue;
+			}
+			player.SetDirection(direction);
+			player.UpdateFacing();
+			if (player.TriggerActionEvent()) {
+				teleport_path.auto_walk = false;
+				return;
+			}
+		}
+		for (int direction = Game_Character::Up; direction <= Game_Character::Left; ++direction) {
+			if ((teleport_path.facing_mask & (1 << direction)) != 0
+				&& player.Move(Game_Character::ReverseDir(direction))) {
+				return;
+			}
+		}
 		teleport_path.auto_walk = false;
 		return;
 	}
@@ -979,7 +1057,13 @@ bool BuildTeleportPathDistances() {
 	const int target_y = Game_Map::RoundY(teleport_path.event_y);
 	const int player_x = Game_Map::RoundX(player->GetX());
 	const int player_y = Game_Map::RoundY(player->GetY());
-	BuildPaths(target_x, target_y);
+	BuildPaths(target_x, target_y, teleport_path.facing_mask);
+	if (teleport_path.facing_mask != kAnyFacingMask
+		&& GetPathDistance(player_x, player_y) == kUnreachablePathDistance) {
+		// The required side is unreachable; walk there anyway.
+		teleport_path.facing_mask = kAnyFacingMask;
+		BuildPaths(target_x, target_y);
+	}
 	teleport_path.player_x = player_x;
 	teleport_path.player_y = player_y;
 	teleport_path.event_x = target_x;
@@ -1161,6 +1245,7 @@ std::string SetTeleportPathTargetInternal(const TeleportGroup& target, bool auto
 	teleport_path.map_id = Game_Map::GetMapId();
 	teleport_path.event_x = target.event_x;
 	teleport_path.event_y = target.event_y;
+	teleport_path.facing_mask = target.facing_mask;
 	teleport_path.auto_walk = auto_walk;
 	teleport_path.show_line = !auto_walk;
 	teleport_path.auto_walk_ignore_initial_input = auto_walk && Input::IsAnyPressed();
@@ -1201,9 +1286,12 @@ std::string SelectAutoExploreTarget(int previous_map_id) {
 	const TeleportGroup* previous_location = nullptr;
 	const TeleportGroup* next_location = nullptr;
 	for (const TeleportGroup& group : groups) {
-		BuildPaths(group.event_x, group.event_y);
+		BuildPaths(group.event_x, group.event_y, group.facing_mask);
 		if (GetPathDistance(player_x, player_y) == kUnreachablePathDistance) {
-			continue;
+			BuildPaths(group.event_x, group.event_y);
+			if (GetPathDistance(player_x, player_y) == kUnreachablePathDistance) {
+				continue;
+			}
 		}
 		if (group.target_map_id != previous_map_id) {
 			next_location = &group;
