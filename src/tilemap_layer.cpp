@@ -211,33 +211,79 @@ TilemapLayer::TilemapLayer(int ilayer) :
 // was created intentionally. Inlining the transparency check was measured and shown
 // to provide a performance improvement
 EP_ALWAYS_INLINE
-void TilemapLayer::DrawTile(Bitmap& dst, Bitmap& tileset, Bitmap& tone_tileset, int x, int y, int row, int col, uint32_t tone_hash, bool allow_fast_blit) {
+void TilemapLayer::DrawTile(Bitmap& dst, Bitmap& tileset, Bitmap& tone_tileset, int x, int y, int row, int col,
+		uint32_t tone_hash, bool allow_fast_blit, int destination_size, int mipmap_level) {
 	auto op = tileset.GetTileOpacity(col, row);
 	if (op != ImageOpacity::Transparent) {
-		DrawTileImpl(dst, tileset, tone_tileset, x, y, row, col, tone_hash, op, allow_fast_blit);
+		DrawTileImpl(dst, tileset, tone_tileset, x, y, row, col, tone_hash, op, allow_fast_blit,
+			destination_size, mipmap_level);
 	}
 }
 
-void TilemapLayer::DrawTileImpl(Bitmap& dst, Bitmap& tileset, Bitmap& tone_tileset, int x, int y, int row, int col, uint32_t tone_hash, ImageOpacity op, bool allow_fast_blit) {
-
-	auto rect = Rect{ col * TILE_SIZE, row * TILE_SIZE, TILE_SIZE, TILE_SIZE };
-
-	auto* src = &tileset;
+void TilemapLayer::DrawTileImpl(Bitmap& dst, Bitmap& tileset, Bitmap& tone_tileset, int x, int y, int row, int col,
+		uint32_t tone_hash, ImageOpacity op, bool allow_fast_blit, int destination_size, int mipmap_level) {
+	Bitmap* src = &tileset;
 
 	// Create tone changed tile
 	if (tone != Tone()) {
 		if (chipset_tone_tiles.insert(tone_hash).second) {
-			tone_tileset.ToneBlit(col * TILE_SIZE, row * TILE_SIZE, tileset, rect, tone, Opacity::Opaque());
+			tone_tileset.ToneBlit(col * TILE_SIZE, row * TILE_SIZE, tileset,
+				Rect(col * TILE_SIZE, row * TILE_SIZE, TILE_SIZE, TILE_SIZE), tone, Opacity::Opaque());
+			mipmap_cache.erase(&tone_tileset);
 		}
 		src = &tone_tileset;
 	}
 
-	bool use_fast_blit = fast_blit && allow_fast_blit;
-	if (op == ImageOpacity::Opaque || use_fast_blit) {
-		dst.BlitFast(x, y, *src, rect, 255);
-	} else {
-		dst.Blit(x, y, *src, rect, 255);
+	BitmapRef mipmapped;
+	if (mipmap_level > 0) {
+		mipmapped = GetMipmappedBitmap(*src, mipmap_level);
+		if (mipmapped) {
+			src = mipmapped.get();
+		}
 	}
+
+	const int source_tile_size = mipmapped ? std::max(1, TILE_SIZE >> mipmap_level) : TILE_SIZE;
+	const Rect rect{ col * source_tile_size, row * source_tile_size, source_tile_size, source_tile_size };
+	bool use_fast_blit = fast_blit && allow_fast_blit;
+	if (!mipmapped && destination_size == TILE_SIZE && (op == ImageOpacity::Opaque || use_fast_blit)) {
+		dst.BlitFast(x, y, *src, rect, 255);
+	} else if (!mipmapped && destination_size == TILE_SIZE) {
+		dst.Blit(x, y, *src, rect, 255);
+	} else {
+		dst.StretchBlit(Rect(x, y, destination_size, destination_size), *src, rect, 255);
+	}
+}
+
+BitmapRef TilemapLayer::GetMipmappedBitmap(Bitmap& source, int mipmap_level) {
+	auto& levels = mipmap_cache[&source];
+	while (static_cast<int>(levels.size()) < mipmap_level) {
+		const Bitmap& previous = levels.empty() ? source : *levels.back();
+		const int source_cell_size = std::max(1, TILE_SIZE >> levels.size());
+		const int width = std::max(1, (previous.GetWidth() + 1) / 2);
+		const int height = std::max(1, (previous.GetHeight() + 1) / 2);
+		BitmapRef next = Bitmap::Create(width, height, true);
+		if (!next) {
+			Output::Warning("TilemapLayer: Unable to create chipset mipmap level {}", levels.size() + 1);
+			return {};
+		}
+
+		for (int y = 0; y < previous.GetHeight(); y += source_cell_size) {
+			for (int x = 0; x < previous.GetWidth(); x += source_cell_size) {
+				const int source_width = std::min(source_cell_size, previous.GetWidth() - x);
+				const int source_height = std::min(source_cell_size, previous.GetHeight() - y);
+				const int destination_width = std::max(1, (source_width + 1) / 2);
+				const int destination_height = std::max(1, (source_height + 1) / 2);
+				next->StretchBlit(
+					Rect(x / 2, y / 2, destination_width, destination_height),
+					previous,
+					Rect(x, y, source_width, source_height),
+					Opacity::Opaque());
+			}
+		}
+		levels.push_back(std::move(next));
+	}
+
+	return levels[mipmap_level - 1];
 }
 
 static uint32_t MakeFTileHash(int id) {
@@ -260,10 +306,12 @@ static uint32_t MakeAbTileHash(int id, int anim_step) {
 	return static_cast<uint32_t>((id + (anim_step << 12)) | (4 << 24));
 }
 
-void TilemapLayer::Draw(Bitmap& dst, uint8_t z_order, int render_ox, int render_oy, const Rect* clip) {
+void TilemapLayer::Draw(Bitmap& dst, uint8_t z_order, int render_ox, int render_oy, const Rect* clip,
+		int viewport_width, int viewport_height, double render_scale, int mipmap_level) {
+	const int draw_tile_size = std::max(1, static_cast<int>(std::lround(TILE_SIZE * render_scale)));
 	// Get the number of tiles that can be displayed on window
-	int tiles_x = (int)ceil(Player::screen_width / (float)TILE_SIZE);
-	int tiles_y = (int)ceil(Player::screen_height / (float)TILE_SIZE);
+	int tiles_x = (int)ceil((viewport_width > 0 ? viewport_width : Player::screen_width) / static_cast<float>(draw_tile_size));
+	int tiles_y = (int)ceil((viewport_height > 0 ? viewport_height : Player::screen_height) / static_cast<float>(draw_tile_size));
 
 	// If ox or oy are not equal to the tile size draw the next tile too
 	// to prevent black (empty) tiles at the borders
@@ -322,8 +370,8 @@ void TilemapLayer::Draw(Bitmap& dst, uint8_t z_order, int render_ox, int render_
 				continue;
 			}
 
-			int map_draw_x = x * TILE_SIZE - mod_ox;
-			int map_draw_y = y * TILE_SIZE - mod_oy;
+			int map_draw_x = x * draw_tile_size - static_cast<int>(std::lround(mod_ox * render_scale));
+			int map_draw_y = y * draw_tile_size - static_cast<int>(std::lround(mod_oy * render_scale));
 
 			// Get the tile data
 			TileData &tile = GetDataCache(map_x, map_y);
@@ -332,8 +380,8 @@ void TilemapLayer::Draw(Bitmap& dst, uint8_t z_order, int render_ox, int render_
 			if (z_order == tile.z) {
 				// Targeted occlusion tests only need tiles touching the clip.
 				if (clip &&
-					(map_draw_x >= clip->x + clip->width || map_draw_x + TILE_SIZE <= clip->x ||
-					 map_draw_y >= clip->y + clip->height || map_draw_y + TILE_SIZE <= clip->y)) {
+					(map_draw_x >= clip->x + clip->width || map_draw_x + draw_tile_size <= clip->x ||
+					 map_draw_y >= clip->y + clip->height || map_draw_y + draw_tile_size <= clip->y)) {
 					continue;
 				}
 
@@ -359,7 +407,8 @@ void TilemapLayer::Draw(Bitmap& dst, uint8_t z_order, int render_ox, int render_
 						}
 
 						auto tone_hash = MakeETileHash(id);
-						DrawTile(dst, *chipset, *chipset_effect, map_draw_x, map_draw_y, row, col, tone_hash, allow_fast_blit);
+						DrawTile(dst, *chipset, *chipset_effect, map_draw_x, map_draw_y, row, col, tone_hash,
+							allow_fast_blit, draw_tile_size, mipmap_level);
 					} else if (tile.ID >= BLOCK_C && tile.ID < BLOCK_D) {
 						// If Block C
 
@@ -368,7 +417,8 @@ void TilemapLayer::Draw(Bitmap& dst, uint8_t z_order, int render_ox, int render_
 						int row = 4 + animation_step_c;
 
 						auto tone_hash = MakeCTileHash(tile.ID, animation_step_c);
-						DrawTile(dst, *chipset, *chipset_effect, map_draw_x, map_draw_y, row, col, tone_hash, allow_fast_blit);
+						DrawTile(dst, *chipset, *chipset_effect, map_draw_x, map_draw_y, row, col, tone_hash,
+							allow_fast_blit, draw_tile_size, mipmap_level);
 					} else if (tile.ID < BLOCK_C) {
 						// If Blocks A1, A2, B
 
@@ -380,7 +430,8 @@ void TilemapLayer::Draw(Bitmap& dst, uint8_t z_order, int render_ox, int render_
 
 						// Create tone changed tile
 						auto tone_hash = MakeAbTileHash(tile.ID,  animation_step_ab);
-						DrawTile(dst, *autotiles_ab_screen, *autotiles_ab_screen_effect, map_draw_x, map_draw_y, row, col, tone_hash, allow_fast_blit);
+						DrawTile(dst, *autotiles_ab_screen, *autotiles_ab_screen_effect, map_draw_x, map_draw_y,
+							row, col, tone_hash, allow_fast_blit, draw_tile_size, mipmap_level);
 					} else {
 						// If blocks D1-D12
 
@@ -391,7 +442,8 @@ void TilemapLayer::Draw(Bitmap& dst, uint8_t z_order, int render_ox, int render_
 						int row = pos.y;
 
 						auto tone_hash = MakeDTileHash(tile.ID);
-						DrawTile(dst, *autotiles_d_screen, *autotiles_d_screen_effect, map_draw_x, map_draw_y, row, col, tone_hash, allow_fast_blit);
+						DrawTile(dst, *autotiles_d_screen, *autotiles_d_screen_effect, map_draw_x, map_draw_y,
+							row, col, tone_hash, allow_fast_blit, draw_tile_size, mipmap_level);
 					}
 				} else {
 					// If upper layer
@@ -413,7 +465,8 @@ void TilemapLayer::Draw(Bitmap& dst, uint8_t z_order, int render_ox, int render_
 						}
 
 						auto tone_hash = MakeFTileHash(id);
-						DrawTile(dst, *chipset, *chipset_effect, map_draw_x, map_draw_y, row, col, tone_hash);
+						DrawTile(dst, *chipset, *chipset_effect, map_draw_x, map_draw_y, row, col, tone_hash,
+							false, draw_tile_size, mipmap_level);
 					}
 				}
 			}
@@ -691,6 +744,7 @@ void TilemapLayer::SetChipset(BitmapRef const& nchipset) {
 	chipset = nchipset;
 	chipset_effect = Bitmap::Create(chipset->width(), chipset->height());
 	chipset_tone_tiles.clear();
+	mipmap_cache.clear();
 
 	if (autotiles_ab_next != 0 && autotiles_d_screen != nullptr && layer == 0) {
 		autotiles_ab_screen = GenerateAutotiles(autotiles_ab_next, autotiles_ab_map);
@@ -702,6 +756,7 @@ void TilemapLayer::SetChipset(BitmapRef const& nchipset) {
 }
 
 void TilemapLayer::SetMapData(std::vector<short> nmap_data) {
+	mipmap_cache.clear();
 	// Create the tiles data cache
 	CreateTileCache(nmap_data);
 	memset(autotiles_ab, 0, sizeof(autotiles_ab));
@@ -966,6 +1021,7 @@ void TilemapLayer::SetPassable(std::vector<unsigned char> npassable) {
 
 void TilemapLayer::OnSubstitute() {
 	substitutions = Game_Map::GetTilesLayer(layer);
+	mipmap_cache.clear();
 
 	// Recalculate z values of all tiles
 	CreateTileCache(map_data);
@@ -1001,6 +1057,7 @@ void TilemapLayer::SetTone(Tone tone) {
 	}
 
 	this->tone = tone;
+	mipmap_cache.clear();
 
 	if (autotiles_d_screen_effect) {
 		autotiles_d_screen_effect->Clear();

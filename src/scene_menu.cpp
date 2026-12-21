@@ -37,6 +37,7 @@
 #include "feature.h"
 
 #include "multiplayer/settings_scene.h"
+#include "scene_mapview.h"
 
 constexpr int menu_command_width = 88;
 constexpr int gold_window_width = 88;
@@ -121,6 +122,7 @@ void Scene_Menu::CreateCommandWindow() {
 	}
 
 	command_options.push_back(Multiplayer);
+	command_options.push_back(MapView);
 
 	// Add all menu items
 	std::vector<CommandOptionType>::iterator it;
@@ -159,6 +161,9 @@ void Scene_Menu::CreateCommandWindow() {
 		case Multiplayer:
 			options.push_back("Multiplayer");
 			break;
+		case MapView:
+			options.push_back("Map");
+			break;
 		default:
 			options.push_back(ToString(lcf::Data::terms.menu_quit));
 			break;
@@ -182,6 +187,7 @@ void Scene_Menu::CreateCommandWindow() {
 		case Quit:
 		case Settings:
 		case Debug:
+		case MapView:
 			break;
 		case Order:
 			if (Main_Data::game_party->GetActors().size() <= 1) {
@@ -263,6 +269,10 @@ void Scene_Menu::UpdateCommand() {
 		case Multiplayer:
 			Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Decision));
 			Scene::Push(std::make_shared<Game_Multiplayer::Scene_MultiplayerSettings>());
+			break;
+		case MapView:
+			Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Decision));
+			Scene::Push(std::make_shared<Scene_MapView>());
 			break;
 		}
 	}

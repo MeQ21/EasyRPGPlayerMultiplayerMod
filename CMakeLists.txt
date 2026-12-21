@@ -337,6 +337,8 @@ add_library(${PROJECT_NAME} OBJECT
 	src/scene_logo.h
 	src/scene_map.cpp
 	src/scene_map.h
+	src/scene_mapview.cpp
+	src/scene_mapview.h
 	src/scene_menu.cpp
 	src/scene_menu.h
 	src/scene_name.cpp

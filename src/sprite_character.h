@@ -82,6 +82,7 @@ public:
 	 * @return game character.
 	 */
 	Game_Character* GetCharacter();
+	Rect GetCurrentFrameRect() const;
 
 	 /**
 	  * Sets game character.

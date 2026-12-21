@@ -625,6 +625,28 @@ Game_Character* Sprite_Character::GetCharacter() {
 	return character;
 }
 
+Rect Sprite_Character::GetCurrentFrameRect() const {
+	if (!character || !UsesCharset()) {
+		return GetSrcRect();
+	}
+
+	if (custom_mode) {
+		return GetSpriteRect().GetSubRect(GetCustomFrameRect());
+	}
+
+	int frame = character->GetAnimFrame();
+	if (frame >= lcf::rpg::EventPage::Frame_middle2) {
+		frame = lcf::rpg::EventPage::Frame_middle;
+	}
+	const Rect frame_rect{
+		frame * chara_width,
+		character->GetFacing() * chara_height,
+		chara_width,
+		chara_height
+	};
+	return GetSpriteRect().GetSubRect(frame_rect);
+}
+
 void Sprite_Character::SetCharacter(Game_Character* new_character) {
 	if (character == new_character) {
 		return;

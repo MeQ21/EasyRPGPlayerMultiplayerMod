@@ -64,7 +64,8 @@ public:
 
 	TilemapLayer(int ilayer);
 
-	void Draw(Bitmap& dst, uint8_t z_order, int render_ox, int render_oy, const Rect* clip = nullptr);
+	void Draw(Bitmap& dst, uint8_t z_order, int render_ox, int render_oy, const Rect* clip = nullptr,
+		int viewport_width = 0, int viewport_height = 0, double render_scale = 1.0, int mipmap_level = 0);
 
 	BitmapRef const& GetChipset() const;
 	void SetChipset(BitmapRef const& nchipset);
@@ -119,6 +120,7 @@ private:
 	BitmapRef chipset;
 	BitmapRef chipset_effect;
 	std::unordered_set<uint32_t> chipset_tone_tiles;
+	std::unordered_map<const Bitmap*, std::vector<BitmapRef>> mipmap_cache;
 	std::vector<short> map_data;
 	std::vector<uint8_t> passable;
 	std::vector<uint8_t> substitutions;
@@ -139,8 +141,11 @@ private:
 	void RecreateTileDataAt(int x, int y, int tile_id);
 	void GenerateAutotileAB(short ID, short animID);
 	void GenerateAutotileD(short ID);
-	void DrawTile(Bitmap& dst, Bitmap& tile, Bitmap& tone_tile, int x, int y, int row, int col, uint32_t tone_hash, bool allow_fast_blit = true);
-	void DrawTileImpl(Bitmap& dst, Bitmap& tile, Bitmap& tone_tile, int x, int y, int row, int col, uint32_t tone_hash, ImageOpacity op, bool allow_fast_blit);
+	void DrawTile(Bitmap& dst, Bitmap& tile, Bitmap& tone_tile, int x, int y, int row, int col,
+		uint32_t tone_hash, bool allow_fast_blit, int destination_size, int mipmap_level);
+	void DrawTileImpl(Bitmap& dst, Bitmap& tile, Bitmap& tone_tile, int x, int y, int row, int col,
+		uint32_t tone_hash, ImageOpacity op, bool allow_fast_blit, int destination_size, int mipmap_level);
+	BitmapRef GetMipmappedBitmap(Bitmap& source, int mipmap_level);
 	void RecalculateAutotile(int x, int y, int tile_id);
 
 	static const int TILES_PER_ROW = 64;
@@ -282,6 +287,7 @@ inline void TilemapLayer::SetFastBlit(bool fast) {
 
 inline void TilemapLayer::SetSubstitutions(std::vector<uint8_t> nsubstitutions) {
 	substitutions = std::move(nsubstitutions);
+	mipmap_cache.clear();
 }
 
 inline void TilemapLayer::SetLoopOverride(bool horizontal, bool vertical) {

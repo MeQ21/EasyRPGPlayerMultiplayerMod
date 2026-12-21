@@ -60,8 +60,9 @@ public:
 		Teleport,
 		Settings,
 		LanguageMenu,
-		SceneMax,
-		Multiplayer
+		Multiplayer,
+		MapView,
+		SceneMax
 	};
 
 	static lcf::rpg::SaveSystem::Scene rpgRtSceneFromSceneType(SceneType);

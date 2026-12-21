@@ -69,7 +69,9 @@ const char Scene::scene_names[SceneMax][12] =
 	"GameBrowser",
 	"Teleport",
 	"Settings",
-	"Language"
+	"Language",
+	"Multiplayer",
+	"MapView"
 };
 
 enum PushPopOperation {
@@ -83,8 +85,8 @@ lcf::rpg::SaveSystem::Scene Scene::rpgRtSceneFromSceneType(SceneType t) {
 	switch (t) {
 		case Null:
 		case GameBrowser:
-		case SceneMax:
 		case Logo:
+		case SceneMax:
 			break;
 		case Title:
 			return lcf::rpg::SaveSystem::Scene_title;
@@ -101,6 +103,8 @@ lcf::rpg::SaveSystem::Scene Scene::rpgRtSceneFromSceneType(SceneType t) {
 		case End:
 		case Settings:
 		case LanguageMenu:
+		case Multiplayer:
+		case MapView:
 			return lcf::rpg::SaveSystem::Scene_menu;
 		case File:
 		case Save:
