@@ -557,6 +557,7 @@ bool Game_Player::PlanClickPath(int target_x, int target_y) {
 
 	const int facing_mask = GetClickTargetFacingMask(target_x, target_y);
 	std::vector<int8_t> came(static_cast<size_t>(w) * h);
+	std::vector<int> dist(static_cast<size_t>(w) * h);
 	std::vector<int> queue;
 	// First try to reach the target from the side its door needs, then from anywhere
 	for (int pass = 0; pass < 2; ++pass) {
@@ -567,6 +568,7 @@ bool Game_Player::PlanClickPath(int target_x, int target_y) {
 		std::fill(came.begin(), came.end(), static_cast<int8_t>(-1));
 		queue.clear();
 		came[start] = 4;
+		dist[start] = 0;
 		queue.push_back(start);
 		int found = -1;
 		int best_adjacent = -1;
@@ -601,6 +603,7 @@ bool Game_Player::PlanClickPath(int target_x, int target_y) {
 					continue;
 				}
 				came[ni] = static_cast<int8_t>(d);
+				dist[ni] = dist[queue[qi]] + 1;
 				queue.push_back(ni);
 			}
 		}
@@ -609,13 +612,95 @@ bool Game_Player::PlanClickPath(int target_x, int target_y) {
 		if (goal < 0) {
 			continue;
 		}
-		for (int i = goal; i != start;) {
-			const int d = came[i];
-			click_path.push_back(d);
-			const int back = (d + 2) % 4;
-			i = Game_Map::YwithDirection(i / w, back) * w + Game_Map::XwithDirection(i % w, back);
+		// Distance of every searched tile to the goal (a second search, backwards from the goal),
+		// so the route can be built forwards choosing freely among the equally short ways.
+		std::fill(dist.begin(), dist.end(), -1);
+		dist[goal] = 0;
+		queue.clear();
+		queue.push_back(goal);
+		for (size_t qi = 0; qi < queue.size(); ++qi) {
+			const int c = queue[qi];
+			if (c == start) {
+				break;
+			}
+			const int x = c % w;
+			const int y = c / w;
+			for (int d : { Up, Right, Down, Left }) {
+				// p is the tile a step in direction d into c starts from
+				const int back = (d + 2) % 4;
+				const int px = Game_Map::XwithDirection(x, back);
+				const int py = Game_Map::YwithDirection(y, back);
+				if (!Game_Map::IsValid(px, py)) {
+					continue;
+				}
+				const int pi = py * w + px;
+				if (came[pi] == -1 || dist[pi] != -1) {
+					continue;
+				}
+				if (c == found && (mask & (1 << d)) == 0) {
+					continue;
+				}
+				if (!Game_Map::CheckWay(*this, px, py, x, y)) {
+					continue;
+				}
+				dist[pi] = dist[c] + 1;
+				queue.push_back(pi);
+			}
 		}
-		std::reverse(click_path.begin(), click_path.end());
+
+		// Walk forwards. At every tile take the step along the axis where the goal is farther
+		// away (more X left: move on X, more Y left: move on Y, equal: switch axis so it
+		// zigzags), as long as that step is still on a shortest route.
+		const bool loop_x = Game_Map::LoopHorizontal();
+		const bool loop_y = Game_Map::LoopVertical();
+		const int goal_x = goal % w;
+		const int goal_y = goal / w;
+		int prev_dir = -1;
+		for (int i = start; i != goal && dist[i] > 0;) {
+			const int x = i % w;
+			const int y = i / w;
+			const int left_x = std::abs(WrappedDelta(x, goal_x, w, loop_x));
+			const int left_y = std::abs(WrappedDelta(y, goal_y, h, loop_y));
+			int best_dir = -1;
+			int best_next = -1;
+			int best_score = -1;
+			for (int d : { Up, Right, Down, Left }) {
+				const int nx = Game_Map::XwithDirection(x, d);
+				const int ny = Game_Map::YwithDirection(y, d);
+				if (!Game_Map::IsValid(nx, ny)) {
+					continue;
+				}
+				const int ni = ny * w + nx;
+				if (dist[ni] != dist[i] - 1) {
+					continue;
+				}
+				if (ni == found && (mask & (1 << d)) == 0) {
+					continue;
+				}
+				if (!Game_Map::CheckWay(*this, x, y, nx, ny)) {
+					continue;
+				}
+				const bool horizontal = d == Left || d == Right;
+				int score;
+				if (left_x != left_y) {
+					score = (horizontal == (left_x > left_y)) ? 2 : 0;
+				} else {
+					const bool prev_horizontal = prev_dir == Left || prev_dir == Right;
+					score = (prev_dir < 0 || horizontal != prev_horizontal) ? 1 : 0;
+				}
+				if (score > best_score) {
+					best_score = score;
+					best_dir = d;
+					best_next = ni;
+				}
+			}
+			if (best_dir < 0) {
+				break;
+			}
+			click_path.push_back(best_dir);
+			prev_dir = best_dir;
+			i = best_next;
+		}
 		if (found < 0) {
 			// Walk next to it and bump into it, like walking into it with the arrows
 			click_face_dir = adjacent_dir;
@@ -771,12 +856,40 @@ void Game_Player::UpdateClickWalk() {
 		click_hold_frames = 0;
 		click_following = false;
 
-		if (tx == GetX() && ty == GetY()) {
-			// A click on your own tile stops you (a double click uses what is here)
-			ClearClickWalk();
-			if (second) {
+		const bool was_on_self = click_on_self;
+		click_on_self = false;
+		const int back = (GetDirection() + 2) % 4;
+		const bool near_self = (tx == GetX() && ty == GetY())
+			|| (tx == Game_Map::XwithDirection(click_target_x, back) && ty == Game_Map::YwithDirection(click_target_y, back));
+		if (second && was_on_self && near_self) {
+			// Double tap on yourself: the step forward from the first tap, then use what is in front
+			if (click_active) {
+				click_interact = true;
+			} else {
 				ClickInteract();
 			}
+			return;
+		}
+		if (tx == GetX() && ty == GetY()) {
+			if (click_active || !IsStopping()) {
+				// Tapping yourself while walking stops you
+				ClearClickWalk();
+				return;
+			}
+			// Tapping yourself while standing takes one step forward, like one press of the
+			// arrow key you are facing: walks onto (or bumps into) the tile in front, so
+			// teleports you have to step into, or walk off the map edge into, work by touch.
+			click_on_self = true;
+			const int dir = GetDirection();
+			click_target_x = Game_Map::XwithDirection(GetX(), dir);
+			click_target_y = Game_Map::YwithDirection(GetY(), dir);
+			click_path.assign(1, dir);
+			click_face_dir = dir;
+			click_straight = true;
+			click_interact = false;
+			click_replanned = false;
+			click_map_id = Game_Map::GetMapId();
+			click_active = true;
 			return;
 		}
 		StartClickWalk(tx, ty, second);

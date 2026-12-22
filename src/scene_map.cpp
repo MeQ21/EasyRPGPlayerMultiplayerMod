@@ -17,6 +17,7 @@
 
 // Headers
 #include "scene_map.h"
+#include "scene_mapview.h"
 #include "scene_save.h"
 #include "scene_debug.h"
 #include "scene_settings.h"
@@ -32,6 +33,9 @@
 #include "game_variables.h"
 #include <lcf/rpg/system.h>
 #include <lcf/lsd/reader.h>
+#include <array>
+#include <bitset>
+#include <optional>
 #include "player.h"
 #include "transition.h"
 #include "audio.h"
@@ -246,7 +250,76 @@ void Scene_Map::PreUpdateForegroundEvents(MapUpdateAsyncContext& actx) {
 	UpdateGraphics();
 }
 
+namespace {
+	// The game must not see the keys the map viewer uses (the hero would walk, X would
+	// open the menu). They are hidden from the game for this frame and put back after,
+	// so held keys keep their press time and don't trigger again next frame.
+	class HiddenInput {
+	public:
+		HiddenInput() :
+			press_time(Input::press_time), triggered(Input::triggered), repeated(Input::repeated),
+			released(Input::released), raw_triggered(Input::raw_triggered), raw_pressed(Input::raw_pressed),
+			raw_released(Input::raw_released), dir4(Input::dir4), dir8(Input::dir8) {
+			Input::press_time.fill(0);
+			Input::triggered.reset();
+			Input::repeated.reset();
+			Input::released.reset();
+			Input::raw_triggered.reset();
+			Input::raw_pressed.reset();
+			Input::raw_released.reset();
+			Input::dir4 = Input::Direction::NONE;
+			Input::dir8 = Input::Direction::NONE;
+		}
+		~HiddenInput() {
+			Input::press_time = press_time;
+			Input::triggered = triggered;
+			Input::repeated = repeated;
+			Input::released = released;
+			Input::raw_triggered = raw_triggered;
+			Input::raw_pressed = raw_pressed;
+			Input::raw_released = raw_released;
+			Input::dir4 = dir4;
+			Input::dir8 = dir8;
+		}
+	private:
+		std::array<int, Input::BUTTON_COUNT> press_time;
+		std::bitset<Input::BUTTON_COUNT> triggered, repeated, released;
+		std::bitset<Input::Keys::KEYS_COUNT> raw_triggered, raw_pressed, raw_released;
+		int dir4, dir8;
+	};
+}
+
+void Scene_Map::OpenMapView() {
+	map_view_requested = true;
+}
+
+bool Scene_Map::UpdateMapView() {
+	if (map_view_requested) {
+		map_view_requested = false;
+		// Created here, while this scene is running, so its sprites belong to this scene
+		if (!map_view) {
+			map_view = std::make_unique<::MapView>(*this);
+		}
+	}
+	if (!map_view) {
+		return false;
+	}
+	map_view->Update();
+	// Closed by the player, or the game needs the screen: a message, a teleport, another map
+	if (map_view->IsClosed() || Game_Message::IsMessageActive() ||
+		Main_Data::game_player->IsPendingTeleport() || map_view->GetMapId() != Game_Map::GetMapId()) {
+		map_view.reset();
+		return false;
+	}
+	return true;
+}
+
 void Scene_Map::vUpdate() {
+	std::optional<HiddenInput> hidden_input;
+	if (UpdateMapView()) {
+		hidden_input.emplace();
+	}
+
 	if (activate_inn) {
 		UpdateInn();
 		return;

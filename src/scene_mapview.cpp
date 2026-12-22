@@ -25,15 +25,18 @@
 #include "input.h"
 #include "main_data.h"
 #include "output.h"
+#include "point.h"
 #include "player.h"
 #include "scene_map.h"
 #include "sprite_character.h"
 #include "text.h"
 #include "tilemap.h"
+#include "multiplayer/multiplayercharacter.h"
+#include "multiplayer/nametags.h"
+#include "multiplayer/teleport_finder.h"
 
 #include <algorithm>
 #include <cmath>
-#include <unordered_set>
 
 namespace {
 	constexpr char instructions_text[] = "Use Z/X to zoom in/out. Hold X to exit";
@@ -42,8 +45,40 @@ namespace {
 	constexpr int cursor_edge_margin = 2;
 	constexpr double max_zoom = 4.0;
 	constexpr int max_mipmap_level = 4;
+	// Characters are downscaled at most this many times (each halves the size)
+	constexpr int max_sprite_mipmap_level = 2;
+	constexpr size_t max_cached_mipmaps = 512;
 	constexpr Color color_black(0, 0, 0, 255);
 	constexpr Color color_white(255, 255, 255, 255);
+
+	// The viewer is drawn over everything the map scene shows (the game keeps running under it).
+	// Inside its layer: tiles below, characters below, tiles above, characters above, then markers.
+	constexpr Drawable::Z_t z_overlay = Priority_Maximum;
+	constexpr Drawable::Z_t z_map_below = z_overlay;
+	constexpr Drawable::Z_t z_characters_below = z_overlay + 0x100;
+	constexpr Drawable::Z_t z_map_above = z_overlay + 0x10000;
+	constexpr Drawable::Z_t z_characters_above = z_overlay + 0x10100;
+	constexpr Drawable::Z_t z_teleport_dot = z_overlay + 0x20000;
+	constexpr Drawable::Z_t z_teleport_label = z_teleport_dot + 1;
+	constexpr Drawable::Z_t z_player_label = z_teleport_dot + 2;
+	constexpr Drawable::Z_t z_cursor = z_teleport_dot + 3;
+	constexpr Drawable::Z_t z_instructions = z_teleport_dot + 4;
+	constexpr Drawable::Z_t z_exit_progress = z_teleport_dot + 5;
+
+	// Fixed colours (not the game's system graphic) so names read on any map
+	constexpr Color teleport_color(255, 214, 90, 255);
+	constexpr Color self_color(255, 255, 255, 255);
+	constexpr Color player_colors[] = {
+		Color(255, 96, 96, 255),
+		Color(90, 200, 255, 255),
+		Color(120, 230, 100, 255),
+		Color(205, 140, 255, 255),
+		Color(70, 230, 200, 255),
+		Color(255, 125, 205, 255),
+		Color(190, 255, 90, 255),
+	};
+	constexpr int label_gap = 2;
+	constexpr size_t max_label_bytes = 28;
 
 	int Wrap(int value, int size) {
 		const int remainder = value % size;
@@ -62,55 +97,119 @@ namespace {
 		bitmap.FillRect(Rect(right ? 14 : 1, bottom ? 10 : 1, 1, 5), color_white);
 	}
 
-	std::vector<BitmapRef> GenerateSpriteMipmaps(BitmapRef bitmap) {
-		std::vector<BitmapRef> mipmaps;
+	// Filled diamond with a black outline, centred on the sprite origin
+	BitmapRef CreateDiamondBitmap(Color fill, int size) {
+		BitmapRef bitmap = Bitmap::Create(size, size, true);
 		if (!bitmap) {
-			return mipmaps;
+			return bitmap;
 		}
-		mipmaps.push_back(std::move(bitmap));
-		while (mipmaps.size() <= max_mipmap_level) {
-			const BitmapRef& previous = mipmaps.back();
-			const int width = std::max(1, (previous->GetWidth() + 1) / 2);
-			const int height = std::max(1, (previous->GetHeight() + 1) / 2);
-			BitmapRef next = Bitmap::Create(width, height, true);
-			if (!next) {
-				Output::Warning("MapView: Unable to create a character sprite mipmap");
-				break;
+		bitmap->Clear();
+		const double center = (size - 1) / 2.0;
+		const double outer = size / 2.0;
+		const double inner = outer - 1.25;
+		for (int y = 0; y < size; ++y) {
+			for (int x = 0; x < size; ++x) {
+				const double distance = std::abs(x - center) + std::abs(y - center);
+				if (distance <= inner) {
+					bitmap->FillRect(Rect(x, y, 1, 1), fill);
+				} else if (distance <= outer) {
+					bitmap->FillRect(Rect(x, y, 1, 1), color_black);
+				}
 			}
-			next->Downsample2xBlit(Rect(0, 0, width, height), *previous, previous->GetRect());
-			mipmaps.push_back(std::move(next));
 		}
-		return mipmaps;
+		return bitmap;
 	}
 
-	std::vector<int> VisibleSpritePositions(int position, int size, int period, int view_size, bool loops) {
-		if (!loops || period <= 0) {
-			if (position + size > 0 && position < view_size) {
-				return { position };
+	std::string ShortenLabel(std::string text) {
+		if (text.size() <= max_label_bytes) {
+			return text;
+		}
+		size_t cut = max_label_bytes - 2;
+		// Never cut a UTF-8 character in half
+		while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) {
+			--cut;
+		}
+		text.resize(cut);
+		return text + "..";
+	}
+
+	// Text in the marker's colour with a black outline all around, readable on any map
+	BitmapRef CreateTagBitmap(const std::string& text, Color color) {
+		const FontRef font = Font::Tiny();
+		if (!font || text.empty()) {
+			return nullptr;
+		}
+		const Rect text_size = Text::GetSize(*font, text);
+		if (text_size.width <= 0 || text_size.height <= 0) {
+			return nullptr;
+		}
+		BitmapRef bitmap = Bitmap::Create(text_size.width + 2, text_size.height + 2, true);
+		if (!bitmap) {
+			return bitmap;
+		}
+		bitmap->Clear();
+		for (int y = 0; y <= 2; ++y) {
+			for (int x = 0; x <= 2; ++x) {
+				if (x != 1 || y != 1) {
+					Text::Draw(*bitmap, x, y, *font, color_black, text);
+				}
 			}
-			return {};
 		}
+		Text::Draw(*bitmap, 1, 1, *font, color, text);
+		return bitmap;
+	}
 
-		while (position > 0) {
-			position -= period;
+	std::unique_ptr<Sprite> CreateMarkerSprite(BitmapRef bitmap, Drawable::Z_t z, bool centered) {
+		if (!bitmap) {
+			return nullptr;
 		}
-		while (position + size <= 0) {
-			position += period;
+		auto sprite = std::make_unique<Sprite>();
+		sprite->SetBitmap(bitmap);
+		sprite->SetZ(z);
+		if (centered) {
+			sprite->SetOx(bitmap->GetWidth() / 2);
+			sprite->SetOy(bitmap->GetHeight() / 2);
 		}
+		sprite->SetVisible(false);
+		return sprite;
+	}
 
-		std::vector<int> positions;
-		for (; position < view_size; position += period) {
-			positions.push_back(position);
+	// Shortest signed offset from a to b on an axis that may loop
+	int WrappedOffset(int a, int b, int size, bool loops) {
+		int offset = b - a;
+		if (loops && size > 0) {
+			offset = Wrap(offset + size / 2, size) - size / 2;
 		}
-		return positions;
+		return offset;
+	}
+
+	// Of all the copies of a looping map, the one nearest the middle of the view
+	double NearestCopy(double value, double period, double view_size) {
+		if (period <= 0.0) {
+			return value;
+		}
+		return value - period * std::floor((value - view_size / 2.0) / period + 0.5);
+	}
+
+	bool Overlaps(const Rect& a, const Rect& b) {
+		return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+	}
+
+	void SetZIfChanged(Sprite& sprite, Drawable::Z_t z) {
+		if (sprite.GetZ() != z) {
+			sprite.SetZ(z);
+		}
 	}
 }
 
-Scene_MapView::Scene_MapView() {
-	type = Scene::MapView;
+MapView::MapView(Scene_Map& map_scene) : map_scene(map_scene) {
+	map_id = Game_Map::GetMapId();
+	Start();
+	// Lay the name tags out again now that the instructions exist
+	labels_dirty = true;
 }
 
-void Scene_MapView::Start() {
+void MapView::Start() {
 	InitializeMap();
 
 	const FontRef font = Font::Tiny();
@@ -136,7 +235,7 @@ void Scene_MapView::Start() {
 	Text::Draw(*text_bitmap, 1, 1, *font, color_white, instructions_text);
 
 	instructions.reset(new Sprite());
-	instructions->SetZ(Priority_Window + 1);
+	instructions->SetZ(z_instructions);
 	instructions->SetBitmap(text_bitmap);
 	instructions->SetX(8);
 	instructions->SetY(Player::screen_height - text_bitmap->GetHeight() - 8);
@@ -149,14 +248,14 @@ void Scene_MapView::Start() {
 	progress_bitmap->Fill(color_black);
 
 	exit_progress.reset(new Sprite());
-	exit_progress->SetZ(Priority_Window + 2);
+	exit_progress->SetZ(z_exit_progress);
 	exit_progress->SetBitmap(progress_bitmap);
 	exit_progress->SetX(8);
 	exit_progress->SetY(instructions->GetY() + text_bitmap->GetHeight() + 2);
 	exit_progress->SetVisible(false);
 }
 
-void Scene_MapView::InitializeMap() {
+void MapView::InitializeMap() {
 	map_width = Game_Map::GetTilesX();
 	map_height = Game_Map::GetTilesY();
 	if (map_width <= 0 || map_height <= 0) {
@@ -171,13 +270,12 @@ void Scene_MapView::InitializeMap() {
 		min_zoom *= 0.5;
 	}
 
-	const auto map_scene = std::dynamic_pointer_cast<Scene_Map>(Scene::Find(Scene::Map));
-	if (!map_scene || !map_scene->spriteset || !map_scene->spriteset->GetTilemap()) {
+	if (!map_scene.spriteset || !map_scene.spriteset->GetTilemap()) {
 		Output::Warning("MapView: Unable to access the current map chipset");
 		return;
 	}
 
-	const BitmapRef& chipset = map_scene->spriteset->GetTilemap()->GetChipset();
+	const BitmapRef& chipset = map_scene.spriteset->GetTilemap()->GetChipset();
 	if (!chipset) {
 		Output::Warning("MapView: Current map chipset is unavailable");
 		return;
@@ -199,7 +297,6 @@ void Scene_MapView::InitializeMap() {
 	upper_tiles->SetPassable(Game_Map::GetPassagesUp());
 	lower_tiles->SetMapData(Game_Map::GetMapDataDown());
 	upper_tiles->SetMapData(Game_Map::GetMapDataUp());
-	InitializeCharacterSprites(*map_scene);
 
 	cursor_x = Main_Data::game_player->GetX();
 	cursor_y = Main_Data::game_player->GetY();
@@ -207,9 +304,11 @@ void Scene_MapView::InitializeMap() {
 	cursor_y = Game_Map::LoopVertical() ? Wrap(cursor_y, map_height) : std::clamp(cursor_y, 0, map_height - 1);
 
 	map_sprite.reset(new Sprite());
-	map_sprite->SetZ(Priority_TilesetBelow);
+	map_sprite->SetZ(z_map_below);
+	map_above_sprite.reset(new Sprite());
+	map_above_sprite->SetZ(z_map_above);
 	cursor_sprite.reset(new Sprite());
-	cursor_sprite->SetZ(Priority_Window);
+	cursor_sprite->SetZ(z_cursor);
 
 	BitmapRef cursor_bitmap = Bitmap::Create(TILE_SIZE, TILE_SIZE, true);
 	if (!cursor_bitmap) {
@@ -225,135 +324,421 @@ void Scene_MapView::InitializeMap() {
 
 	UpdateCamera(true);
 	RedrawMap();
+
+	InitializeTeleportMarkers();
+	self_label = CreateMarkerSprite(CreateTagBitmap("You", self_color), z_player_label, false);
+	UpdateMarkers();
 }
 
-int Scene_MapView::GetViewportWidth() const {
+void MapView::InitializeTeleportMarkers() {
+	const std::vector<Multiplayer::ActiveTeleport> teleports = Multiplayer::GetActiveTeleports();
+	const bool loop_x = Game_Map::LoopHorizontal();
+	const bool loop_y = Game_Map::LoopVertical();
+	std::vector<bool> grouped(teleports.size(), false);
+
+	// One point of interest per door: neighbouring events that lead to the same map are merged
+	for (size_t seed = 0; seed < teleports.size(); ++seed) {
+		if (grouped[seed]) {
+			continue;
+		}
+		grouped[seed] = true;
+		std::vector<size_t> members = { seed };
+		for (size_t current = 0; current < members.size(); ++current) {
+			const Multiplayer::ActiveTeleport& member = teleports[members[current]];
+			for (size_t candidate = 0; candidate < teleports.size(); ++candidate) {
+				if (grouped[candidate] || teleports[candidate].target_map_id != member.target_map_id) {
+					continue;
+				}
+				const int dx = std::abs(WrappedOffset(member.event_x, teleports[candidate].event_x, map_width, loop_x));
+				const int dy = std::abs(WrappedOffset(member.event_y, teleports[candidate].event_y, map_height, loop_y));
+				if (dx <= 1 && dy <= 1) {
+					grouped[candidate] = true;
+					members.push_back(candidate);
+				}
+			}
+		}
+
+		const Multiplayer::ActiveTeleport& first = teleports[seed];
+		double total_x = 0.0;
+		double total_y = 0.0;
+		for (size_t index : members) {
+			total_x += WrappedOffset(first.event_x, teleports[index].event_x, map_width, loop_x);
+			total_y += WrappedOffset(first.event_y, teleports[index].event_y, map_height, loop_y);
+		}
+
+		MapMarker marker;
+		marker.world_x = (first.event_x + total_x / members.size()) * TILE_SIZE + TILE_SIZE / 2.0;
+		marker.world_y = (first.event_y + total_y / members.size()) * TILE_SIZE + TILE_SIZE / 2.0;
+		marker.dot = CreateMarkerSprite(CreateDiamondBitmap(teleport_color, 9), z_teleport_dot, true);
+		marker.label = CreateMarkerSprite(
+			CreateTagBitmap(ShortenLabel(Multiplayer::GetMapLocationName(first.target_map_id)), teleport_color),
+			z_teleport_label, false);
+		if (marker.dot) {
+			teleport_markers.push_back(std::move(marker));
+		}
+	}
+}
+
+bool MapView::ToScreen(double world_x, double world_y, int margin, int& screen_x, int& screen_y) const {
+	const double view_world_width = GetViewportWidth() / zoom;
+	const double view_world_height = GetViewportHeight() / zoom;
+	double x = world_x - camera_x * TILE_SIZE;
+	double y = world_y - camera_y * TILE_SIZE;
+	if (Game_Map::LoopHorizontal()) {
+		x = NearestCopy(x, map_width * TILE_SIZE, view_world_width);
+	}
+	if (Game_Map::LoopVertical()) {
+		y = NearestCopy(y, map_height * TILE_SIZE, view_world_height);
+	}
+	screen_x = static_cast<int>(std::lround(x * zoom));
+	screen_y = static_cast<int>(std::lround(y * zoom));
+	return screen_x > -margin && screen_x < GetViewportWidth() + margin &&
+		screen_y > -margin && screen_y < GetViewportHeight() + margin;
+}
+
+bool MapView::PlaceMarker(MapMarker& marker) {
+	if (!marker.dot) {
+		return false;
+	}
+	int screen_x = 0;
+	int screen_y = 0;
+	const bool on_screen = ToScreen(marker.world_x, marker.world_y, marker.dot->GetBitmap()->GetWidth(), screen_x, screen_y);
+	if (on_screen == marker.on_screen && (!on_screen || (screen_x == marker.screen_x && screen_y == marker.screen_y))) {
+		return false;
+	}
+	marker.on_screen = on_screen;
+	marker.screen_x = screen_x;
+	marker.screen_y = screen_y;
+	marker.dot->SetVisible(on_screen);
+	if (on_screen) {
+		marker.dot->SetX(screen_x);
+		marker.dot->SetY(screen_y);
+	}
+	return true;
+}
+
+const BitmapRef& MapView::GetSpriteMipmap(const BitmapRef& source, const Rect& frame, int level) {
+	static const BitmapRef none;
+	const auto key = std::make_tuple(source.get(), frame.x, frame.y, frame.width, frame.height, level);
+	const auto cached = mipmap_cache.find(key);
+	if (cached != mipmap_cache.end()) {
+		return cached->second.second;
+	}
+	if (mipmap_cache.size() >= max_cached_mipmaps) {
+		mipmap_cache.clear();
+	}
+
+	// Halve the frame `level` times, averaging pixels like the tiles (no flicker when zoomed out)
+	BitmapRef image = Bitmap::Create(frame.width, frame.height, true);
+	if (!image) {
+		return none;
+	}
+	image->Clear();
+	image->Blit(0, 0, *source, frame, Opacity::Opaque());
+	for (int i = 0; i < level; ++i) {
+		const int width = std::max(1, (image->GetWidth() + 1) / 2);
+		const int height = std::max(1, (image->GetHeight() + 1) / 2);
+		BitmapRef next = Bitmap::Create(width, height, true);
+		if (!next) {
+			return none;
+		}
+		next->Clear();
+		next->Downsample2xBlit(Rect(0, 0, width, height), *image, image->GetRect());
+		image = std::move(next);
+	}
+	// The source is kept so its address can't be reused by another bitmap while cached
+	auto& entry = mipmap_cache[key];
+	entry = { source, image };
+	return entry.second;
+}
+
+bool MapView::MirrorSprite(LiveSprite& live, const Sprite_Character& game_sprite, Game_Character& character, int level) {
+	const BitmapRef& source = game_sprite.GetBitmap();
+	const Rect frame = game_sprite.GetCurrentFrameRect();
+	if (!source || frame.width <= 0 || frame.height <= 0 || frame.x < 0 || frame.y < 0 ||
+		frame.x + frame.width > source->GetWidth() || frame.y + frame.height > source->GetHeight()) {
+		return false;
+	}
+	if (!live.sprite) {
+		live.sprite = std::make_unique<Sprite>();
+	}
+	Sprite& sprite = *live.sprite;
+
+	int scale = 1;
+	if (level <= 0) {
+		if (sprite.GetBitmap() != source) {
+			sprite.SetBitmap(source);
+		}
+		sprite.SetSrcRect(frame);
+	} else {
+		const BitmapRef& mipmap = GetSpriteMipmap(source, frame, level);
+		if (!mipmap) {
+			return false;
+		}
+		if (sprite.GetBitmap() != mipmap) {
+			sprite.SetBitmap(mipmap);
+		}
+		scale = 1 << level;
+	}
+	live.source = source;
+	live.frame = frame;
+	live.level = level;
+
+	sprite.SetOx(game_sprite.GetOx() / scale);
+	sprite.SetOy(game_sprite.GetOy() / scale);
+	sprite.SetFlipX(game_sprite.GetFlipX());
+	sprite.SetFlipY(game_sprite.GetFlipY());
+	sprite.SetBlendType(game_sprite.GetBlendType());
+	sprite.SetBushDepth(game_sprite.GetBushDepth() / scale);
+	live.opacity_top = game_sprite.GetOpacity(0);
+	live.opacity_bottom = game_sprite.GetOpacity(1);
+
+	// Feet of the character, in map pixels, like the game draws it
+	constexpr double pixel_scale = SCREEN_TILE_SIZE / TILE_SIZE;
+	live.world_x = character.GetSpriteX() / pixel_scale + TILE_SIZE / 2.0;
+	live.world_y = character.GetSpriteY() / pixel_scale + TILE_SIZE - character.GetJumpHeight();
+	live.game_z = game_sprite.GetZ();
+	live.seen = true;
+	PlaceLiveSprite(live, 255);
+	return true;
+}
+
+void MapView::PlaceLiveSprite(LiveSprite& live, int alpha) {
+	Sprite& sprite = *live.sprite;
+	const int scale = live.level > 0 ? 1 << live.level : 1;
+	sprite.SetZoomX(zoom * scale);
+	sprite.SetZoomY(zoom * scale);
+	sprite.SetOpacity(live.opacity_top * alpha / 255, live.opacity_bottom * alpha / 255);
+	const int margin = static_cast<int>(std::ceil(std::max(live.frame.width, live.frame.height) * zoom)) + 1;
+	live.on_screen = ToScreen(live.world_x, live.world_y, margin, live.screen_x, live.screen_y);
+	live.screen_height = static_cast<int>(std::lround(live.frame.height * zoom));
+	sprite.SetX(live.screen_x);
+	sprite.SetY(live.screen_y);
+	sprite.SetVisible(live.on_screen && sprite.GetOpacity(0) > 0);
+}
+
+void MapView::UpdateLiveSprites() {
+	if (!map_scene.spriteset) {
+		return;
+	}
+	const int level = std::min(GetMipmapLevel(), max_sprite_mipmap_level);
+	constexpr size_t color_count = sizeof(player_colors) / sizeof(player_colors[0]);
+
+	for (auto& entry : event_sprites) {
+		entry.second.seen = false;
+	}
+	for (auto& entry : player_sprites) {
+		entry.second.live.seen = false;
+	}
+
+	// The hero, events and vehicles: only those the game draws (they have a graphic and are shown)
+	self_sprite = nullptr;
+	for (const auto& game_sprite : map_scene.spriteset->GetCharacterSprites()) {
+		Game_Character* character = game_sprite ? game_sprite->GetCharacter() : nullptr;
+		if (!character || character->GetMapId() != Game_Map::GetMapId() ||
+			!game_sprite->IsVisible() || !game_sprite->GetBitmap()) {
+			continue;
+		}
+		if (MirrorSprite(event_sprites[game_sprite.get()], *game_sprite, *character, level) &&
+			character == Main_Data::game_player.get()) {
+			self_sprite = game_sprite.get();
+		}
+	}
+
+	// Other players. Their sprite already fades in (appearing, teleporting); when they
+	// leave it is gone, so the last frame is kept here and faded out.
+	for (const auto& [id, character] : MultiplayerCharacter::characters) {
+		if (!character || !character->IsConfirmed() || !character->sprite ||
+			!character->sprite->IsVisible() || !character->sprite->GetBitmap()) {
+			continue;
+		}
+		PlayerSprite& player = player_sprites[id];
+		player.gone_alpha = 255;
+		if (!MirrorSprite(player.live, *character->sprite, *character, level)) {
+			continue;
+		}
+		if (!player.label || player.name != character->GetNametag()) {
+			player.name = character->GetNametag();
+			player.label = CreateMarkerSprite(CreateTagBitmap(ShortenLabel(player.name), player_colors[id % color_count]),
+				z_player_label, false);
+		}
+	}
+
+	for (auto it = event_sprites.begin(); it != event_sprites.end(); ) {
+		it = it->second.seen ? std::next(it) : event_sprites.erase(it);
+	}
+	constexpr int fade_step = (255 + Nametags::FADE_FRAMES - 1) / Nametags::FADE_FRAMES;
+	for (auto it = player_sprites.begin(); it != player_sprites.end(); ) {
+		PlayerSprite& player = it->second;
+		if (!player.live.seen) {
+			player.gone_alpha = std::max(0, player.gone_alpha - fade_step);
+			if (player.gone_alpha <= 0 || !player.live.sprite) {
+				it = player_sprites.erase(it);
+				continue;
+			}
+			// Still drawn with its last frame where they were; follows the view when it scrolls or zooms
+			PlaceLiveSprite(player.live, player.gone_alpha);
+		}
+		if (player.label) {
+			player.label->SetOpacity(player.live.sprite ? player.live.sprite->GetOpacity(0) : 0);
+		}
+		++it;
+	}
+	if (self_label) {
+		const auto self = event_sprites.find(self_sprite);
+		self_label->SetOpacity(self != event_sprites.end() && self->second.sprite ? self->second.sprite->GetOpacity(0) : 0);
+	}
+
+	SortLiveSprites();
+	// Characters move every frame: their names follow
+	labels_dirty = true;
+}
+
+void MapView::SortLiveSprites() {
+	// Same order as the game: below the upper tiles or above them, then by the game's depth
+	std::vector<LiveSprite*> sprites;
+	sprites.reserve(event_sprites.size() + player_sprites.size());
+	for (auto& entry : event_sprites) {
+		if (entry.second.sprite) {
+			sprites.push_back(&entry.second);
+		}
+	}
+	for (auto& entry : player_sprites) {
+		if (entry.second.live.sprite) {
+			sprites.push_back(&entry.second.live);
+		}
+	}
+	std::stable_sort(sprites.begin(), sprites.end(), [](const LiveSprite* a, const LiveSprite* b) {
+		return a->game_z < b->game_z;
+	});
+	Drawable::Z_t below = z_characters_below;
+	Drawable::Z_t above = z_characters_above;
+	for (LiveSprite* live : sprites) {
+		SetZIfChanged(*live->sprite, live->game_z >= Priority_TilesetAbove ? above++ : below++);
+	}
+}
+
+void MapView::LayoutLabels() {
+	const int view_width = GetViewportWidth();
+	const int view_height = GetViewportHeight();
+	std::vector<Rect> taken;
+
+	// The cursor, the instructions and the teleport pins are never covered by a name
+	Rect cursor_rect;
+	if (cursor_sprite && cursor_sprite->GetBitmap()) {
+		const int size = static_cast<int>(std::lround(TILE_SIZE * std::max(1.0, zoom)));
+		cursor_rect = Rect(cursor_sprite->GetX(), cursor_sprite->GetY(), size, size);
+		taken.push_back(cursor_rect);
+	}
+	if (instructions && instructions->GetBitmap()) {
+		taken.emplace_back(instructions->GetX(), instructions->GetY(),
+			instructions->GetBitmap()->GetWidth(), instructions->GetBitmap()->GetHeight());
+	}
+	for (const MapMarker& marker : teleport_markers) {
+		if (marker.on_screen) {
+			const int size = marker.dot->GetBitmap()->GetWidth();
+			taken.emplace_back(marker.screen_x - size / 2, marker.screen_y - size / 2, size, size);
+		}
+	}
+
+	auto try_place = [&](Sprite& label, std::initializer_list<Point> positions) {
+		const int width = label.GetBitmap()->GetWidth();
+		const int height = label.GetBitmap()->GetHeight();
+		for (const Point& position : positions) {
+			const Rect rect(position.x, position.y, width, height);
+			if (rect.x < 0 || rect.y < 0 || rect.x + width > view_width || rect.y + height > view_height) {
+				continue;
+			}
+			if (std::any_of(taken.begin(), taken.end(), [&rect](const Rect& other) { return Overlaps(rect, other); })) {
+				continue;
+			}
+			taken.push_back(rect);
+			label.SetX(rect.x);
+			label.SetY(rect.y);
+			label.SetVisible(true);
+			return;
+		}
+		label.SetVisible(false);
+	};
+
+	// Names of players go above their head, or under their feet when there is no room
+	auto place_character_label = [&](Sprite* label, const LiveSprite* live) {
+		if (!label) {
+			return;
+		}
+		if (!live || !live->on_screen || label->GetOpacity(0) <= 0) {
+			label->SetVisible(false);
+			return;
+		}
+		const int width = label->GetBitmap()->GetWidth();
+		const int height = label->GetBitmap()->GetHeight();
+		const int x = live->screen_x - width / 2;
+		try_place(*label, { Point(x, live->screen_y - live->screen_height - height), Point(x, live->screen_y + 1) });
+	};
+
+	const auto self = event_sprites.find(self_sprite);
+	place_character_label(self_label.get(), self != event_sprites.end() ? &self->second : nullptr);
+	for (auto& entry : player_sprites) {
+		place_character_label(entry.second.label.get(), &entry.second.live);
+	}
+
+	// Teleport names go right of their pin, else left; a pin under the cursor puts it outside the cursor
+	for (MapMarker& marker : teleport_markers) {
+		if (!marker.label) {
+			continue;
+		}
+		if (!marker.on_screen) {
+			marker.label->SetVisible(false);
+			continue;
+		}
+		const int width = marker.label->GetBitmap()->GetWidth();
+		const int height = marker.label->GetBitmap()->GetHeight();
+		const int half_dot = marker.dot->GetBitmap()->GetWidth() / 2;
+		const int y = marker.screen_y - height / 2;
+		int right_x = marker.screen_x + half_dot + label_gap;
+		int left_x = marker.screen_x - half_dot - label_gap - width;
+		if (cursor_rect.width > 0 && Overlaps(cursor_rect, Rect(marker.screen_x, marker.screen_y, 1, 1))) {
+			right_x = cursor_rect.x + cursor_rect.width + label_gap;
+			left_x = cursor_rect.x - label_gap - width;
+		}
+		try_place(*marker.label, { Point(right_x, y), Point(left_x, y) });
+	}
+}
+
+void MapView::UpdateMarkers() {
+	if (!map_sprite) {
+		return;
+	}
+	if (camera_x != marker_camera_x || camera_y != marker_camera_y || zoom != marker_zoom) {
+		marker_camera_x = camera_x;
+		marker_camera_y = camera_y;
+		marker_zoom = zoom;
+		for (MapMarker& marker : teleport_markers) {
+			PlaceMarker(marker);
+		}
+		labels_dirty = true;
+	}
+	UpdateLiveSprites();
+	if (labels_dirty) {
+		labels_dirty = false;
+		LayoutLabels();
+	}
+}
+
+int MapView::GetViewportWidth() const {
 	return std::max(1, Player::screen_width);
 }
 
-int Scene_MapView::GetViewportHeight() const {
+int MapView::GetViewportHeight() const {
 	return std::max(1, Player::screen_height);
 }
 
-int Scene_MapView::GetMipmapLevel() const {
+int MapView::GetMipmapLevel() const {
 	return std::min(max_mipmap_level,
 		zoom < 1.0 ? static_cast<int>(std::lround(std::log2(1.0 / zoom))) : 0);
 }
 
-void Scene_MapView::InitializeCharacterSprites(Scene_Map& map_scene) {
-	std::unordered_set<Game_Character*> seen_characters;
-	for (const auto& sprite : map_scene.spriteset->GetCharacterSprites()) {
-		Game_Character* character = sprite->GetCharacter();
-		if (!character || character->GetMapId() != Game_Map::GetMapId() ||
-			!sprite->IsVisible() || !seen_characters.insert(character).second) {
-			continue;
-		}
-
-		const BitmapRef& source = sprite->GetBitmap();
-		const Rect source_rect = sprite->GetCurrentFrameRect();
-		if (!source || source_rect.width <= 0 || source_rect.height <= 0 ||
-			source_rect.x < 0 || source_rect.y < 0 ||
-			source_rect.x + source_rect.width > source->GetWidth() ||
-			source_rect.y + source_rect.height > source->GetHeight()) {
-			continue;
-		}
-
-		BitmapRef frame = Bitmap::Create(source_rect.width, source_rect.height, true);
-		if (!frame) {
-			Output::Warning("MapView: Unable to create an event sprite bitmap");
-			continue;
-		}
-		frame->Blit(0, 0, *source, source_rect, Opacity::Opaque());
-		if (sprite->GetFlipX() || sprite->GetFlipY()) {
-			BitmapRef flipped = Bitmap::Create(source_rect.width, source_rect.height, true);
-			if (!flipped) {
-				Output::Warning("MapView: Unable to create a flipped event sprite bitmap");
-				continue;
-			}
-			flipped->FlipBlit(0, 0, *frame, frame->GetRect(), sprite->GetFlipX(), sprite->GetFlipY(), Opacity::Opaque());
-			frame = std::move(flipped);
-		}
-
-		CharacterSpriteMipmap entry;
-		entry.character = character;
-		entry.mipmaps = GenerateSpriteMipmaps(std::move(frame));
-		entry.z = sprite->GetZ();
-		entry.origin_x = sprite->GetOx();
-		entry.origin_y = sprite->GetOy();
-		entry.opacity = sprite->GetOpacity();
-		entry.blend_type = sprite->GetBlendType();
-		if (!entry.mipmaps.empty()) {
-			character_sprites.push_back(std::move(entry));
-		}
-	}
-
-	std::stable_sort(character_sprites.begin(), character_sprites.end(),
-		[](const CharacterSpriteMipmap& lhs, const CharacterSpriteMipmap& rhs) {
-			return lhs.z < rhs.z;
-		});
-}
-
-void Scene_MapView::DrawCharacterSprites(Bitmap& bitmap, bool above_tiles, double render_scale) {
-	const int level = std::min(GetMipmapLevel(), 2);
-	const int map_pixel_width = map_width * TILE_SIZE;
-	const int map_pixel_height = map_height * TILE_SIZE;
-	const int view_world_width = static_cast<int>(std::ceil(Player::screen_width / zoom));
-	const int view_world_height = static_cast<int>(std::ceil(Player::screen_height / zoom));
-	const int pixel_scale = SCREEN_TILE_SIZE / TILE_SIZE;
-
-	for (const CharacterSpriteMipmap& sprite : character_sprites) {
-		if ((sprite.z >= Priority_TilesetAbove) != above_tiles) {
-			continue;
-		}
-
-		Game_Character* character = sprite.character;
-		if (!character || !character->IsVisible() || character->GetMapId() != Game_Map::GetMapId() ||
-			sprite.mipmaps.empty()) {
-			continue;
-		}
-
-		const BitmapRef& image = sprite.mipmaps[std::min(level, static_cast<int>(sprite.mipmaps.size()) - 1)];
-		const int sprite_width = sprite.mipmaps[0]->GetWidth();
-		const int sprite_height = sprite.mipmaps[0]->GetHeight();
-		const int destination_width = std::max(1, static_cast<int>(std::lround(sprite_width * render_scale)));
-		const int destination_height = std::max(1, static_cast<int>(std::lround(sprite_height * render_scale)));
-		int anchor_x = character->GetSpriteX() / pixel_scale + TILE_SIZE / 2;
-		int anchor_y = character->GetSpriteY() / pixel_scale + TILE_SIZE - character->GetJumpHeight();
-		if (Game_Map::LoopHorizontal()) {
-			anchor_x = Wrap(anchor_x, map_pixel_width);
-		}
-		if (Game_Map::LoopVertical()) {
-			anchor_y = Wrap(anchor_y, map_pixel_height);
-		}
-
-		int relative_x = anchor_x - camera_x * TILE_SIZE;
-		int relative_y = anchor_y - camera_y * TILE_SIZE;
-		if (Game_Map::LoopHorizontal()) {
-			relative_x = Wrap(relative_x, map_pixel_width);
-		}
-		if (Game_Map::LoopVertical()) {
-			relative_y = Wrap(relative_y, map_pixel_height);
-		}
-
-		const auto xs = VisibleSpritePositions(relative_x - sprite.origin_x, sprite_width,
-			map_pixel_width, view_world_width, Game_Map::LoopHorizontal());
-		const auto ys = VisibleSpritePositions(relative_y - sprite.origin_y, sprite_height,
-			map_pixel_height, view_world_height, Game_Map::LoopVertical());
-		for (int y : ys) {
-			for (int x : xs) {
-				bitmap.StretchBlit(
-					Rect(static_cast<int>(std::lround(x * render_scale)), static_cast<int>(std::lround(y * render_scale)),
-						destination_width, destination_height),
-					*image,
-					image->GetRect(),
-					Opacity(sprite.opacity),
-					static_cast<Bitmap::BlendMode>(sprite.blend_type));
-			}
-		}
-	}
-}
-
-bool Scene_MapView::UpdateCamera(bool center_on_cursor) {
+bool MapView::UpdateCamera(bool center_on_cursor) {
 	const int old_camera_x = camera_x;
 	const int old_camera_y = camera_y;
 	const int view_tiles_x = std::max(1, static_cast<int>(std::ceil(
@@ -393,8 +778,8 @@ bool Scene_MapView::UpdateCamera(bool center_on_cursor) {
 	return old_camera_x != camera_x || old_camera_y != camera_y;
 }
 
-void Scene_MapView::RedrawMap() {
-	if (!map_sprite || !lower_tiles || !upper_tiles) {
+void MapView::RedrawMap() {
+	if (!map_sprite || !map_above_sprite || !lower_tiles || !upper_tiles) {
 		return;
 	}
 
@@ -409,18 +794,31 @@ void Scene_MapView::RedrawMap() {
 		}
 		map_sprite->SetBitmap(bitmap);
 	}
+	BitmapRef above_bitmap = map_above_sprite->GetBitmap();
+	if (!above_bitmap || above_bitmap->GetWidth() != width || above_bitmap->GetHeight() != height) {
+		above_bitmap = Bitmap::Create(width, height, true);
+		if (!above_bitmap) {
+			Output::Warning("MapView: Unable to create the upper map viewport bitmap");
+			return;
+		}
+		map_above_sprite->SetBitmap(above_bitmap);
+	}
 	bitmap->Fill(color_black);
+	above_bitmap->Clear();
 
 	const int supersample = std::max(1, static_cast<int>(std::ceil(1.0 / (TILE_SIZE * zoom))));
 	const int render_width = width * supersample;
 	const int render_height = height * supersample;
 	BitmapRef render_bitmap = bitmap;
+	BitmapRef render_above = above_bitmap;
 	if (supersample > 1) {
 		render_bitmap = Bitmap::Create(render_width, render_height, color_black);
-		if (!render_bitmap) {
+		render_above = Bitmap::Create(render_width, render_height, true);
+		if (!render_bitmap || !render_above) {
 			Output::Warning("MapView: Unable to create a high-resolution map render target");
 			return;
 		}
+		render_above->Clear();
 	}
 	const double render_scale = zoom * supersample;
 
@@ -430,25 +828,27 @@ void Scene_MapView::RedrawMap() {
 	lower_tiles->SetOy(camera_oy);
 	upper_tiles->SetOx(camera_ox);
 	upper_tiles->SetOy(camera_oy);
+	// Tiles under the characters, then (in their own image) the tiles drawn over them
 	lower_tiles->Draw(*render_bitmap, TilemapLayer::TileBelow, 0, 0, nullptr,
 		render_width, render_height, render_scale, GetMipmapLevel());
 	upper_tiles->Draw(*render_bitmap, TilemapLayer::TileBelow + 1, 0, 0, nullptr,
 		render_width, render_height, render_scale, GetMipmapLevel());
-	DrawCharacterSprites(*render_bitmap, false, render_scale);
-	lower_tiles->Draw(*render_bitmap, TilemapLayer::TileAbove, 0, 0, nullptr,
+	lower_tiles->Draw(*render_above, TilemapLayer::TileAbove, 0, 0, nullptr,
 		render_width, render_height, render_scale, GetMipmapLevel());
-	upper_tiles->Draw(*render_bitmap, TilemapLayer::TileAbove + 1, 0, 0, nullptr,
+	upper_tiles->Draw(*render_above, TilemapLayer::TileAbove + 1, 0, 0, nullptr,
 		render_width, render_height, render_scale, GetMipmapLevel());
-	DrawCharacterSprites(*render_bitmap, true, render_scale);
 	if (supersample > 1) {
 		bitmap->StretchBlit(bitmap->GetRect(), *render_bitmap, render_bitmap->GetRect(), Opacity::Opaque());
+		above_bitmap->StretchBlit(above_bitmap->GetRect(), *render_above, render_above->GetRect(), Opacity::Opaque());
 	}
 	map_sprite->SetZoomX(1.0);
 	map_sprite->SetZoomY(1.0);
+	map_above_sprite->SetZoomX(1.0);
+	map_above_sprite->SetZoomY(1.0);
 	UpdateCursorSprite();
 }
 
-void Scene_MapView::UpdateCursorSprite() {
+void MapView::UpdateCursorSprite() {
 	if (!cursor_sprite || map_width <= 0 || map_height <= 0) {
 		return;
 	}
@@ -459,9 +859,11 @@ void Scene_MapView::UpdateCursorSprite() {
 	cursor_sprite->SetY(static_cast<int>(std::lround(screen_y * TILE_SIZE * zoom)));
 	cursor_sprite->SetZoomX(std::max(1.0, zoom));
 	cursor_sprite->SetZoomY(std::max(1.0, zoom));
+	// Names keep clear of the cursor
+	labels_dirty = true;
 }
 
-void Scene_MapView::SetZoom(double new_zoom) {
+void MapView::SetZoom(double new_zoom) {
 	new_zoom = std::clamp(new_zoom, min_zoom, max_zoom);
 	if (zoom == new_zoom || !map_sprite) {
 		return;
@@ -471,7 +873,13 @@ void Scene_MapView::SetZoom(double new_zoom) {
 	RedrawMap();
 }
 
-void Scene_MapView::vUpdate() {
+void MapView::Update() {
+	UpdateInput();
+	// After the input, so the characters and markers move together with the map
+	UpdateMarkers();
+}
+
+void MapView::UpdateInput() {
 	if (map_sprite) {
 		if (Input::IsTriggered(Input::DECISION)) {
 			SetZoom(zoom * 2.0);
@@ -543,6 +951,6 @@ void Scene_MapView::vUpdate() {
 
 	if (elapsed >= exit_hold_duration) {
 		Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Cancel));
-		Scene::Pop();
+		closed = true;
 	}
 }

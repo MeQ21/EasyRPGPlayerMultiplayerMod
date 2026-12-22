@@ -105,6 +105,9 @@ void GetActiveTeleports(ActiveTeleportCallback callback, void* context);
 /** Updates a location name received from the frontend's maps.json index. */
 void SetMapLocationName(int map_id, const std::string& location_name);
 
+/** Display name of a map: the frontend's location name, else the map tree name, else the id. */
+std::string GetMapLocationName(int map_id);
+
 /** Updates the visible location labels for this frame. */
 void UpdateTeleportDirections();
 

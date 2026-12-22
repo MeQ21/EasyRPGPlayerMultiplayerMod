@@ -37,7 +37,7 @@
 #include "feature.h"
 
 #include "multiplayer/settings_scene.h"
-#include "scene_mapview.h"
+#include "scene_map.h"
 
 constexpr int menu_command_width = 88;
 constexpr int gold_window_width = 88;
@@ -272,7 +272,11 @@ void Scene_Menu::UpdateCommand() {
 			break;
 		case MapView:
 			Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Decision));
-			Scene::Push(std::make_shared<Scene_MapView>());
+			// The map viewer is drawn over the map, which keeps running: back to the map and open it there
+			if (const auto map_scene = std::static_pointer_cast<Scene_Map>(Scene::Find(Scene::Map))) {
+				map_scene->OpenMapView();
+			}
+			Scene::Pop();
 			break;
 		}
 	}

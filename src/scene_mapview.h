@@ -18,39 +18,100 @@
 #ifndef EP_SCENE_MAPVIEW_H
 #define EP_SCENE_MAPVIEW_H
 
-#include "scene.h"
+#include "drawable.h"
+#include "rect.h"
 #include "sprite.h"
 #include "tilemap_layer.h"
 
 #include <chrono>
+#include <cstdint>
+#include <map>
 #include <memory>
+#include <string>
+#include <tuple>
 #include <vector>
 
 class Game_Character;
 class Scene_Map;
-class Scene_MapView : public Scene {
+class Sprite_Character;
+
+/**
+ * Map viewer drawn over the map scene, which owns it (Scene_Map::OpenMapView).
+ * The game keeps running underneath; only the keys are taken from it while open.
+ * Must be created while the map scene runs, so its sprites belong to that scene.
+ *
+ * The tiles are rendered into two cached images (below and above the characters),
+ * only again when the view scrolls or zooms. The characters (hero, other players,
+ * events with a graphic) are live sprites copied every frame from the game's own
+ * sprites, so they move and animate like in the game.
+ */
+class MapView {
 public:
-	Scene_MapView();
+	explicit MapView(Scene_Map& map_scene);
 
-	void Start() override;
+	/** Call once per frame from the map scene, before the game update. */
+	void Update();
 
-protected:
-	void vUpdate() override;
+	/** The player left the viewer (hold X). */
+	bool IsClosed() const { return closed; }
+
+	/** Map the viewer shows; it must close when the hero is on another map. */
+	int GetMapId() const { return map_id; }
 
 private:
-	struct CharacterSpriteMipmap {
-		Game_Character* character = nullptr;
-		std::vector<BitmapRef> mipmaps;
-		Drawable::Z_t z = 0;
-		int origin_x = 0;
-		int origin_y = 0;
-		int opacity = 255;
-		int blend_type = 0;
+	// A game character drawn in the viewer, mirroring the game's sprite
+	struct LiveSprite {
+		std::unique_ptr<Sprite> sprite;
+		BitmapRef source;
+		Rect frame;
+		int level = -1;
+		// Feet position in map pixels, and the game's opacity, from the last frame it was seen
+		double world_x = 0.0;
+		double world_y = 0.0;
+		int opacity_top = 255;
+		int opacity_bottom = 255;
+		Drawable::Z_t game_z = 0;
+		int screen_x = 0;
+		int screen_y = 0;
+		// Zoomed frame height, to put a name above the head
+		int screen_height = 0;
+		bool on_screen = false;
+		bool seen = false;
 	};
 
+	// Another player: their sprite, their name, and a fade out once they are gone
+	struct PlayerSprite {
+		LiveSprite live;
+		std::unique_ptr<Sprite> label;
+		std::string name;
+		int gone_alpha = 255;
+	};
+
+	// A teleport: a pin plus its destination name, drawn at a fixed size
+	struct MapMarker {
+		std::unique_ptr<Sprite> dot;
+		std::unique_ptr<Sprite> label;
+		// World position in map pixels (tile size 16), centre of the tile
+		double world_x = 0.0;
+		double world_y = 0.0;
+		int screen_x = 0;
+		int screen_y = 0;
+		bool on_screen = false;
+	};
+
+	void Start();
 	void InitializeMap();
-	void InitializeCharacterSprites(Scene_Map& map_scene);
-	void DrawCharacterSprites(Bitmap& bitmap, bool above_tiles, double render_scale);
+	void InitializeTeleportMarkers();
+	void UpdateInput();
+	void UpdateMarkers();
+	void UpdateLiveSprites();
+	bool MirrorSprite(LiveSprite& live, const Sprite_Character& game_sprite, Game_Character& character, int level);
+	void PlaceLiveSprite(LiveSprite& live, int alpha);
+	const BitmapRef& GetSpriteMipmap(const BitmapRef& source, const Rect& frame, int level);
+	void SortLiveSprites();
+	bool ToScreen(double world_x, double world_y, int margin, int& screen_x, int& screen_y) const;
+	bool PlaceMarker(MapMarker& marker);
+	void LayoutLabels();
 	void RedrawMap();
 	bool UpdateCamera(bool center_on_cursor = false);
 	void UpdateCursorSprite();
@@ -59,13 +120,25 @@ private:
 	int GetViewportWidth() const;
 	int GetViewportHeight() const;
 
+	Scene_Map& map_scene;
 	std::unique_ptr<TilemapLayer> lower_tiles;
 	std::unique_ptr<TilemapLayer> upper_tiles;
 	std::unique_ptr<Sprite> map_sprite;
+	std::unique_ptr<Sprite> map_above_sprite;
 	std::unique_ptr<Sprite> cursor_sprite;
 	std::unique_ptr<Sprite> instructions;
 	std::unique_ptr<Sprite> exit_progress;
-	std::vector<CharacterSpriteMipmap> character_sprites;
+	std::map<const Sprite_Character*, LiveSprite> event_sprites;
+	std::map<uint64_t, PlayerSprite> player_sprites;
+	std::unique_ptr<Sprite> self_label;
+	const Sprite_Character* self_sprite = nullptr;
+	// Downscaled character frames for zooming out: (bitmap, frame x, y, w, h, level)
+	std::map<std::tuple<const Bitmap*, int, int, int, int, int>, std::pair<BitmapRef, BitmapRef>> mipmap_cache;
+	std::vector<MapMarker> teleport_markers;
+	bool labels_dirty = true;
+	int marker_camera_x = -1;
+	int marker_camera_y = -1;
+	double marker_zoom = 0.0;
 	std::chrono::steady_clock::time_point cancel_started;
 	int map_width = 0;
 	int map_height = 0;
@@ -77,6 +150,8 @@ private:
 	double zoom = 1.0;
 	double min_zoom = 1.0;
 	bool cancel_held = false;
+	bool closed = false;
+	int map_id = 0;
 };
 
 #endif

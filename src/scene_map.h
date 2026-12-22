@@ -25,6 +25,9 @@
 #include "window_varlist.h"
 #include "game_clock.h"
 #include "game_map.h"
+#include <memory>
+
+class MapView;
 
 /**
  * Scene Map class.
@@ -50,7 +53,16 @@ public:
 
 	std::unique_ptr<Spriteset_Map> spriteset;
 
+	/** Opens the map viewer over this scene on its next update. The game keeps running. */
+	void OpenMapView();
+
 private:
+	// Map viewer drawn over the map while the game keeps running (see scene_mapview.h)
+	std::unique_ptr<::MapView> map_view;
+	bool map_view_requested = false;
+	// Updates the map viewer; true while it is open and owns the keyboard
+	bool UpdateMapView();
+
 	enum TeleportTransitionRule {
 		eTransitionNormal,
 		eTransitionFade,

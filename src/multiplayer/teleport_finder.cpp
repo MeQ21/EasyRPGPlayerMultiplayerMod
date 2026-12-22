@@ -1682,6 +1682,10 @@ void UpdatePathDebugOverlay() {
 	}
 }
 
+std::string GetMapLocationName(int map_id) {
+	return GetTeleportDestinationName(map_id);
+}
+
 void SetMapLocationName(int map_id, const std::string& location_name) {
 	if (map_id > 0 && !location_name.empty()) {
 		map_location_names[map_id] = location_name;
