@@ -185,6 +185,11 @@ public:
 	 */
 	static bool IsOutsideGameArea(const Point& pos);
 
+	/** @return whether the last left button press came from a finger (touch screen), not a mouse */
+	static bool IsPointerTouch() { return pointer_touch; }
+	static void SetPointerTouch(bool touch) { pointer_touch = touch; }
+	static inline bool pointer_touch = false;
+
 	BitmapRef const& GetDisplaySurface() const;
 	BitmapRef& GetDisplaySurface();
 

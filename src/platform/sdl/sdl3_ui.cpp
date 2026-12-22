@@ -1006,6 +1006,7 @@ void Sdl3Ui::ApplyDeferredFingerClick() {
 			&& SDL_GetTicks() - primary_down_ticks >= kFingerClickDelay) {
 		// No second finger came: it is a normal touch (click, hold to follow)
 		primary_click_deferred = false;
+		SetPointerTouch(true);
 		MouseButtonDown(0);
 	}
 #endif
@@ -1078,6 +1079,9 @@ void Sdl3Ui::ProcessMouseButtonEvent(SDL_Event& evnt) {
 	if (evnt.button.down) {
 		// A press over the chat panel (or off the picture) is never a game key
 		if (!IsOutsideGameArea(pos)) {
+			if (button == 0) {
+				SetPointerTouch(false);
+			}
 			MouseButtonDown(button);
 		}
 	} else {
@@ -1206,6 +1210,7 @@ void Sdl3Ui::ProcessFingerEvent(SDL_Event& evnt) {
 					if (primary_click_deferred) {
 						// A tap quicker than the delay: still a click (held for one game frame)
 						primary_click_deferred = false;
+						SetPointerTouch(true);
 						MouseButtonDown(0);
 					}
 					MouseButtonUp(0);

@@ -961,9 +961,13 @@ void Game_Player::UpdateClickWalk() {
 			return;
 		}
 		if (tx == GetX() && ty == GetY()) {
-			if (click_active || !IsStopping()) {
-				// Tapping yourself while walking stops you
+			if (click_active || !IsStopping() || !BaseUi::IsPointerTouch()) {
+				// Tapping yourself while walking stops you. With a mouse (PC) a click on
+				// yourself only stops, and a double click uses what is here.
 				ClearClickWalk();
+				if (second && !BaseUi::IsPointerTouch()) {
+					ClickInteract();
+				}
 				return;
 			}
 			// Tapping yourself while standing takes one step forward, like one press of the
