@@ -483,7 +483,8 @@ bool Game_Player::TriggerActionEvent() {
 namespace {
 	constexpr int kClickDoubleFrames = 24;
 	constexpr int kClickHoldFrames = 12;
-	constexpr size_t kClickSearchLimit = 12000;
+	// Most tiles one click may search (only reached for places that can't be reached)
+	constexpr size_t kClickSearchLimit = 4000;
 	constexpr int kClickStraightSteps = 200;
 
 	struct ClickFacingSearch {
@@ -539,9 +540,35 @@ bool Game_Player::PlanClickPath(int target_x, int target_y) {
 	}
 	const int start = GetY() * w + GetX();
 
+	// Map-sized work arrays, kept between clicks: only the tiles a search touched are
+	// reset afterwards, so a click costs what it searched, not the size of the map.
+	// came: -1 = not reached (else the step into the tile), dist: -1 = unknown.
+	static std::vector<int8_t> came;
+	static std::vector<int> dist;
+	static std::vector<uint8_t> avoid;
+	static std::vector<int> queue;
+	static std::vector<int> back_queue;
+	static std::vector<int> avoided;
+	const size_t tiles = static_cast<size_t>(w) * h;
+	if (came.size() != tiles) {
+		came.assign(tiles, static_cast<int8_t>(-1));
+		dist.assign(tiles, -1);
+		avoid.assign(tiles, 0);
+	}
+	queue.clear();
+	back_queue.clear();
+	avoided.clear();
+	// Leaves the arrays clean however the search ends
+	struct Reset {
+		~Reset() {
+			for (int i : queue) { came[i] = -1; dist[i] = -1; }
+			for (int i : back_queue) { dist[i] = -1; }
+			for (int i : avoided) { avoid[i] = 0; }
+		}
+	} reset;
+
 	// Tiles with a touch or collision event (doors, teleports) are avoided unless
 	// they are the clicked tile, so a route never walks through a door by accident.
-	std::vector<uint8_t> avoid(static_cast<size_t>(w) * h, 0);
 	for (const Game_Event& ev : Game_Map::GetEvents()) {
 		const auto trigger = ev.GetTrigger();
 		if (!ev.IsActive() || !trigger.has_value()
@@ -550,23 +577,39 @@ bool Game_Player::PlanClickPath(int target_x, int target_y) {
 		}
 		const int ex = ev.GetX();
 		const int ey = ev.GetY();
-		if (Game_Map::IsValid(ex, ey) && !(ex == target_x && ey == target_y)) {
+		if (Game_Map::IsValid(ex, ey) && !(ex == target_x && ey == target_y) && !avoid[ey * w + ex]) {
 			avoid[ey * w + ex] = 1;
+			avoided.push_back(ey * w + ex);
 		}
 	}
 
 	const int facing_mask = GetClickTargetFacingMask(target_x, target_y);
-	std::vector<int8_t> came(static_cast<size_t>(w) * h);
-	std::vector<int> dist(static_cast<size_t>(w) * h);
-	std::vector<int> queue;
 	// First try to reach the target from the side its door needs, then from anywhere
 	for (int pass = 0; pass < 2; ++pass) {
 		const int mask = pass == 0 ? facing_mask : Multiplayer::kAnyFacingMask;
 		if (pass == 1 && facing_mask == Multiplayer::kAnyFacingMask) {
 			break;
 		}
-		std::fill(came.begin(), came.end(), static_cast<int8_t>(-1));
+		for (int i : queue) { came[i] = -1; dist[i] = -1; }
+		for (int i : back_queue) { dist[i] = -1; }
 		queue.clear();
+		back_queue.clear();
+
+		// Can the target be stepped onto at all (from an allowed side)? Walls, furniture
+		// and the like can't: then the closest tile next to it is the answer, and the
+		// search stops there instead of searching the whole map for a way in.
+		bool enterable = false;
+		for (int d : { Up, Right, Down, Left }) {
+			const int back = (d + 2) % 4;
+			const int px = Game_Map::XwithDirection(target_x, back);
+			const int py = Game_Map::YwithDirection(target_y, back);
+			if ((mask & (1 << d)) != 0 && Game_Map::IsValid(px, py)
+					&& Game_Map::CheckWay(*this, px, py, target_x, target_y)) {
+				enterable = true;
+				break;
+			}
+		}
+
 		came[start] = 4;
 		dist[start] = 0;
 		queue.push_back(start);
@@ -578,6 +621,9 @@ bool Game_Player::PlanClickPath(int target_x, int target_y) {
 			const int y = queue[qi] / w;
 			if (x == target_x && y == target_y) {
 				found = queue[qi];
+				break;
+			}
+			if (best_adjacent >= 0 && !enterable) {
 				break;
 			}
 			for (int d : { Up, Right, Down, Left }) {
@@ -614,12 +660,11 @@ bool Game_Player::PlanClickPath(int target_x, int target_y) {
 		}
 		// Distance of every searched tile to the goal (a second search, backwards from the goal),
 		// so the route can be built forwards choosing freely among the equally short ways.
-		std::fill(dist.begin(), dist.end(), -1);
+		for (int i : queue) { dist[i] = -1; }
 		dist[goal] = 0;
-		queue.clear();
-		queue.push_back(goal);
-		for (size_t qi = 0; qi < queue.size(); ++qi) {
-			const int c = queue[qi];
+		back_queue.push_back(goal);
+		for (size_t qi = 0; qi < back_queue.size(); ++qi) {
+			const int c = back_queue[qi];
 			if (c == start) {
 				break;
 			}
@@ -644,7 +689,7 @@ bool Game_Player::PlanClickPath(int target_x, int target_y) {
 					continue;
 				}
 				dist[pi] = dist[c] + 1;
-				queue.push_back(pi);
+				back_queue.push_back(pi);
 			}
 		}
 
