@@ -142,6 +142,24 @@ private:
 	Uint64 last_finger_ticks = 0;
 
 	/**
+	 * Two finger tap = B (cancel / open the menu). The first finger's click waits a
+	 * moment (kFingerClickDelay) so a second finger landing right after it can turn
+	 * the touch into the gesture instead of a click on whatever is under the finger.
+	 */
+	/** @{ */
+	static constexpr Uint64 kFingerClickDelay = 80;
+	static constexpr Uint64 kTwoFingerTapMax = 500;
+	int fingers_down = 0;
+	bool primary_click_deferred = false;
+	Uint64 primary_down_ticks = 0;
+	bool two_finger_gesture = false;
+	Uint64 two_finger_start_ticks = 0;
+	/** B is held down until the game has read it once */
+	bool gesture_cancel_down = false;
+	void ApplyDeferredFingerClick();
+	/** @} */
+
+	/**
 	 * Sets app icon.
 	 */
 	void SetAppIcon();

@@ -561,6 +561,10 @@ bool Sdl3Ui::ProcessEvents() {
 			break;
 	}
 
+#if defined(USE_MOUSE) && defined(SUPPORT_MOUSE)
+	ApplyDeferredFingerClick();
+#endif
+
 	return true;
 }
 
@@ -996,12 +1000,28 @@ void Sdl3Ui::MouseButtonUp(int button) {
 #endif
 }
 
+void Sdl3Ui::ApplyDeferredFingerClick() {
+#if defined(USE_MOUSE) && defined(SUPPORT_MOUSE)
+	if (primary_click_deferred && primary_finger_down
+			&& SDL_GetTicks() - primary_down_ticks >= kFingerClickDelay) {
+		// No second finger came: it is a normal touch (click, hold to follow)
+		primary_click_deferred = false;
+		MouseButtonDown(0);
+	}
+#endif
+}
+
 void Sdl3Ui::ApplyPendingMouseButtons() {
 #if defined(USE_MOUSE) && defined(SUPPORT_MOUSE)
 	if (!game_keys_read) {
 		return;
 	}
 	game_keys_read = false;
+	if (gesture_cancel_down) {
+		// The game saw the two finger tap's B press: let go of it
+		gesture_cancel_down = false;
+		keys[Input::Keys::ESCAPE] = false;
+	}
 	for (size_t button = 0; button < mouse_buttons.size(); ++button) {
 		auto& state = mouse_buttons[button];
 		state.unread = false;
@@ -1156,21 +1176,47 @@ void Sdl3Ui::ProcessFingerEvent(SDL_Event& evnt) {
 		int win_w = 0, win_h = 0;
 		SDL_GetWindowSizeInPixels(sdl_window, &win_w, &win_h);
 		const Point pos = WindowToSurface(evnt.tfinger.x * win_w, evnt.tfinger.y * win_h, false);
+		const Uint64 now = SDL_GetTicks();
 		if (evnt.type == SDL_EVENT_FINGER_DOWN) {
+			++fingers_down;
 			if (!primary_finger_down && !IsOutsideGameArea(pos)) {
 				primary_finger_down = true;
 				primary_finger = evnt.tfinger.fingerID;
 				mouse_focus = true;
 				mouse_pos = pos;
-				MouseButtonDown(0);
+				// The click happens a moment later (ApplyDeferredFingerClick), unless a
+				// second finger comes first: then the touch is a two finger tap.
+				primary_click_deferred = true;
+				primary_down_ticks = now;
+			} else if (primary_finger_down && primary_click_deferred && fingers_down == 2) {
+				primary_click_deferred = false;
+				two_finger_gesture = true;
+				two_finger_start_ticks = primary_down_ticks;
 			}
-		} else if (primary_finger_down && evnt.tfinger.fingerID == primary_finger) {
-			if (evnt.type != SDL_EVENT_FINGER_CANCELED) {
-				mouse_pos = pos;
-			}
+		} else {
 			if (evnt.type != SDL_EVENT_FINGER_MOTION) {
-				primary_finger_down = false;
-				MouseButtonUp(0);
+				fingers_down = std::max(0, fingers_down - 1);
+			}
+			if (primary_finger_down && evnt.tfinger.fingerID == primary_finger) {
+				if (evnt.type != SDL_EVENT_FINGER_CANCELED) {
+					mouse_pos = pos;
+				}
+				if (evnt.type != SDL_EVENT_FINGER_MOTION) {
+					primary_finger_down = false;
+					if (primary_click_deferred) {
+						// A tap quicker than the delay: still a click (held for one game frame)
+						primary_click_deferred = false;
+						MouseButtonDown(0);
+					}
+					MouseButtonUp(0);
+				}
+			}
+			if (two_finger_gesture && fingers_down == 0) {
+				two_finger_gesture = false;
+				if (evnt.type == SDL_EVENT_FINGER_UP && now - two_finger_start_ticks <= kTwoFingerTapMax) {
+					keys[Input::Keys::ESCAPE] = true;
+					gesture_cancel_down = true;
+				}
 			}
 		}
 	}
@@ -1278,6 +1324,10 @@ void Sdl3Ui::ResetKeys() {
 	}
 	mouse_buttons = {};
 	primary_finger_down = false;
+	fingers_down = 0;
+	primary_click_deferred = false;
+	two_finger_gesture = false;
+	gesture_cancel_down = false;
 }
 
 #if defined(USE_KEYBOARD) && defined(SUPPORT_KEYBOARD)
