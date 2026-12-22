@@ -483,8 +483,10 @@ bool Game_Player::TriggerActionEvent() {
 namespace {
 	constexpr int kClickDoubleFrames = 24;
 	constexpr int kClickHoldFrames = 12;
-	// Most tiles one click may search (only reached for places that can't be reached)
-	constexpr size_t kClickSearchLimit = 4000;
+	// Most tiles one tap may search (about one screen)
+	constexpr size_t kClickSearchLimit = 300;
+	// A route may be this many steps longer than the straight distance (or half of it, if more)
+	constexpr int kClickDetourMin = 4;
 	constexpr int kClickStraightSteps = 200;
 
 	struct ClickFacingSearch {
@@ -583,6 +585,36 @@ bool Game_Player::PlanClickPath(int target_x, int target_y) {
 		}
 	}
 
+	// Tapping helps you walk to what you see; it doesn't find long ways around for you.
+	// A route stays on the screen and is at most a bit longer than the straight distance.
+	// When that isn't enough, the hero walks up to the obstacle instead (closest tile).
+	const bool loop_x = Game_Map::LoopHorizontal();
+	const bool loop_y = Game_Map::LoopVertical();
+	const int screen_cols = Player::screen_width / TILE_SIZE + 1;
+	const int screen_rows = Player::screen_height / TILE_SIZE + 1;
+	const int view_x = Game_Map::GetDisplayX() / (TILE_SIZE * TILE_SIZE);
+	const int view_y = Game_Map::GetDisplayY() / (TILE_SIZE * TILE_SIZE);
+	const auto on_screen = [&](int x, int y) {
+		if (screen_cols < w) {
+			const int ox = loop_x ? Utils::PositiveModulo(x - view_x, w) : x - view_x;
+			if (ox < 0 || ox >= screen_cols) {
+				return false;
+			}
+		}
+		if (screen_rows < h) {
+			const int oy = loop_y ? Utils::PositiveModulo(y - view_y, h) : y - view_y;
+			if (oy < 0 || oy >= screen_rows) {
+				return false;
+			}
+		}
+		return true;
+	};
+	const auto straight_distance = [&](int x, int y) {
+		return std::abs(WrappedDelta(x, target_x, w, loop_x)) + std::abs(WrappedDelta(y, target_y, h, loop_y));
+	};
+	const int straight = straight_distance(GetX(), GetY());
+	const int max_steps = straight + std::max(kClickDetourMin, straight / 2);
+
 	const int facing_mask = GetClickTargetFacingMask(target_x, target_y);
 	// First try to reach the target from the side its door needs, then from anywhere
 	for (int pass = 0; pass < 2; ++pass) {
@@ -616,6 +648,9 @@ bool Game_Player::PlanClickPath(int target_x, int target_y) {
 		int found = -1;
 		int best_adjacent = -1;
 		int adjacent_dir = -1;
+		// Reached tile closest to the target (the first one found is also the nearest to walk)
+		int closest = start;
+		int closest_distance = straight;
 		for (size_t qi = 0; qi < queue.size() && qi < kClickSearchLimit; ++qi) {
 			const int x = queue[qi] % w;
 			const int y = queue[qi] / w;
@@ -638,7 +673,7 @@ bool Game_Player::PlanClickPath(int target_x, int target_y) {
 					best_adjacent = queue[qi];
 					adjacent_dir = d;
 				}
-				if (!Game_Map::IsValid(nx, ny)) {
+				if (!Game_Map::IsValid(nx, ny) || dist[queue[qi]] + 1 > max_steps || !on_screen(nx, ny)) {
 					continue;
 				}
 				const int ni = ny * w + nx;
@@ -651,12 +686,24 @@ bool Game_Player::PlanClickPath(int target_x, int target_y) {
 				came[ni] = static_cast<int8_t>(d);
 				dist[ni] = dist[queue[qi]] + 1;
 				queue.push_back(ni);
+				const int distance = straight_distance(nx, ny);
+				if (distance < closest_distance) {
+					closest_distance = distance;
+					closest = ni;
+				}
 			}
 		}
 
-		const int goal = found >= 0 ? found : best_adjacent;
+		int goal = found >= 0 ? found : best_adjacent;
+		bool walk_up_to = false;
 		if (goal < 0) {
-			continue;
+			const bool last_pass = pass == 1 || facing_mask == Multiplayer::kAnyFacingMask;
+			if (!last_pass || closest == start) {
+				continue;
+			}
+			// Can't get there without a long way around: walk up to it as far as it goes
+			goal = closest;
+			walk_up_to = true;
 		}
 		// Distance of every searched tile to the goal (a second search, backwards from the goal),
 		// so the route can be built forwards choosing freely among the equally short ways.
@@ -696,8 +743,6 @@ bool Game_Player::PlanClickPath(int target_x, int target_y) {
 		// Walk forwards. At every tile take the step along the axis where the goal is farther
 		// away (more X left: move on X, more Y left: move on Y, equal: switch axis so it
 		// zigzags), as long as that step is still on a shortest route.
-		const bool loop_x = Game_Map::LoopHorizontal();
-		const bool loop_y = Game_Map::LoopVertical();
 		const int goal_x = goal % w;
 		const int goal_y = goal / w;
 		int prev_dir = -1;
@@ -746,7 +791,7 @@ bool Game_Player::PlanClickPath(int target_x, int target_y) {
 			prev_dir = best_dir;
 			i = best_next;
 		}
-		if (found < 0) {
+		if (found < 0 && !walk_up_to) {
 			// Walk next to it and bump into it, like walking into it with the arrows
 			click_face_dir = adjacent_dir;
 			click_path.push_back(adjacent_dir);
