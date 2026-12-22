@@ -273,11 +273,10 @@ BitmapRef TilemapLayer::GetMipmappedBitmap(Bitmap& source, int mipmap_level) {
 				const int source_height = std::min(source_cell_size, previous.GetHeight() - y);
 				const int destination_width = std::max(1, (source_width + 1) / 2);
 				const int destination_height = std::max(1, (source_height + 1) / 2);
-				next->StretchBlit(
+				next->Downsample2xBlit(
 					Rect(x / 2, y / 2, destination_width, destination_height),
 					previous,
-					Rect(x, y, source_width, source_height),
-					Opacity::Opaque());
+					Rect(x, y, source_width, source_height));
 			}
 		}
 		levels.push_back(std::move(next));

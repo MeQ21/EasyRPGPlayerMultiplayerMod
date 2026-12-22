@@ -748,6 +748,53 @@ void Bitmap::StretchBlit(Rect const& dst_rect, Bitmap const& src, Rect const& sr
 	pixman_image_set_transform(src.bitmap.get(), nullptr);
 }
 
+void Bitmap::Downsample2xBlit(Rect const& dst_rect, Bitmap const& src, Rect const& src_rect) {
+	if (dst_rect.width <= 0 || dst_rect.height <= 0 || src_rect.width <= 0 || src_rect.height <= 0) {
+		return;
+	}
+
+	const DynamicFormat& format = GetFormat();
+	auto* dst_pixels = static_cast<uint32_t*>(pixels());
+	const int dst_pitch = pitch() / sizeof(uint32_t);
+	const int src_right = src_rect.x + src_rect.width;
+	const int src_bottom = src_rect.y + src_rect.height;
+
+	for (int y = 0; y < dst_rect.height; ++y) {
+		const int src_y = src_rect.y + y * 2;
+		if (src_y >= src_bottom) {
+			break;
+		}
+		for (int x = 0; x < dst_rect.width; ++x) {
+			const int src_x = src_rect.x + x * 2;
+			if (src_x >= src_right) {
+				break;
+			}
+
+			int red = 0;
+			int green = 0;
+			int blue = 0;
+			int alpha = 0;
+			int samples = 0;
+			for (int sy = src_y; sy < std::min(src_y + 2, src_bottom); ++sy) {
+				for (int sx = src_x; sx < std::min(src_x + 2, src_right); ++sx) {
+					const Color color = src.GetColorAt(sx, sy);
+					red += color.red;
+					green += color.green;
+					blue += color.blue;
+					alpha += color.alpha;
+					++samples;
+				}
+			}
+
+			const auto average = [samples](int value) {
+				return static_cast<uint8_t>((value + samples / 2) / samples);
+			};
+			dst_pixels[(dst_rect.y + y) * dst_pitch + dst_rect.x + x] =
+				format.rgba_to_uint32_t(average(red), average(green), average(blue), average(alpha));
+		}
+	}
+}
+
 void Bitmap::WaverBlit(int x, int y, double zoom_x, double zoom_y, Bitmap const& src, Rect const& src_rect, int depth, double phase, Opacity const& opacity, Bitmap::BlendMode blend_mode) {
 	if (opacity.IsTransparent()) {
 		return;

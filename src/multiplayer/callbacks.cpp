@@ -17,6 +17,7 @@
 #include "typingbubble.h"
 #include "teleport_finder.h"
 #include "input.h"
+#include "teleport_target.h"
 #ifdef __EMSCRIPTEN__
 #include <emscripten/bind.h>
 
@@ -145,6 +146,16 @@ void setPlayerFacing(int facing)
 	Main_Data::game_player->SetFacing(facing);
 }
 
+bool teleportToLocation(int mapId, int x, int y)
+{
+	if (!Main_Data::game_player || mapId <= 0 ||
+		x < 0 || x > 511 || y < 0 || y > 511) {
+		return false;
+	}
+	Main_Data::game_player->ReserveTeleport(mapId, x, y, -1, TeleportTarget::eParallelTeleport);
+	return true;
+}
+
 // The page calls this when the keyboard leaves the game (Tab to the web chat): the game
 // then gets no key releases, so every held key is let go here instead of staying pressed.
 void releaseGameKeys()
@@ -241,6 +252,7 @@ EMSCRIPTEN_BINDINGS(my_module) {
 	emscripten::function("stopOwnTyping", &StopOwnTyping);
 	emscripten::function("releaseGameKeys", &releaseGameKeys);
 	emscripten::function("setPlayerFacing", &setPlayerFacing);
+	emscripten::function("teleportToLocation", &teleportToLocation);
 	emscripten::function("getPlayerFacing", &getPlayerFacing);
 	emscripten::function("startTrackingPlayer", &startTrackingPlayer);
 	emscripten::function("stopTrackingPlayer", &stopTrackingPlayer);

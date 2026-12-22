@@ -175,6 +175,7 @@ void ChangeMap(int map)
 	MultiplayerCharacter::ClearCharacters();
 	NpcSync::resetOwnCover();
 	sendPacket(MapPacket(map));
+	sendFriendLocation();
 	setCurrentMapId(map);
 	resetOwnNametag();
 	Chat_Integrated::refresh();

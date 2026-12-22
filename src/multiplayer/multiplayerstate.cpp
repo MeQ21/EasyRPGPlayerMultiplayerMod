@@ -9,6 +9,7 @@
 #include "packets/chatmsgpacket.h"
 #include "packets/spritepacket.h"
 #include "packets/customframespacket.h"
+#include "packets/friendlocationpacket.h"
 #include <algorithm>
 #include <charconv>
 #include <unordered_set>
@@ -175,6 +176,7 @@ void sendAllSettings()
 		Main_Data::game_player->GetFacing()
 	);
 	sendPacket(positionPacket);
+	sendFriendLocation();
 	OMoveSpeedPacket speedPacket(Main_Data::game_player->GetMoveSpeed());
 	sendPacket(speedPacket);
 	OSystemPacket systemPacket(std::string(Main_Data::game_system->GetSystemName()));
@@ -193,6 +195,19 @@ void sendConnectionNotification()
 {
 	OConnectionNotificationPacket connectNotifPacket;
 	sendPacket(connectNotifPacket);
+}
+
+void sendFriendLocation()
+{
+	if (!Main_Data::game_player) {
+		return;
+	}
+	const int x = Main_Data::game_player->GetX();
+	const int y = Main_Data::game_player->GetY();
+	if (x < 0 || x > 511 || y < 0 || y > 511) {
+		return;
+	}
+	sendPacket(OFriendLocationPacket(static_cast<unsigned int>(x), static_cast<unsigned int>(y)));
 }
 
 bool getShouldDisplayOwnNametag()

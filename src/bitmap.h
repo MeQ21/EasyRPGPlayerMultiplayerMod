@@ -395,6 +395,15 @@ public:
 		Opacity const& opacity, BlendMode blend_mode = BlendMode::Default);
 
 	/**
+	 * Downsamples a source rectangle by two using 2x2 color averaging.
+	 *
+	 * @param dst_rect destination rectangle.
+	 * @param src source bitmap.
+	 * @param src_rect source rectangle.
+	 */
+	void Downsample2xBlit(Rect const& dst_rect, Bitmap const& src, Rect const& src_rect);
+
+	/**
 	 * Blit source bitmap flipped.
 	 *
 	 * @param x x position.

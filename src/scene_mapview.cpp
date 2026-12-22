@@ -77,7 +77,7 @@ namespace {
 				Output::Warning("MapView: Unable to create a character sprite mipmap");
 				break;
 			}
-			next->StretchBlit(Rect(0, 0, width, height), *previous, previous->GetRect(), Opacity::Opaque());
+			next->Downsample2xBlit(Rect(0, 0, width, height), *previous, previous->GetRect());
 			mipmaps.push_back(std::move(next));
 		}
 		return mipmaps;

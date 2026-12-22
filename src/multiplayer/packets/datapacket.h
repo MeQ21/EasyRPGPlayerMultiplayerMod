@@ -82,6 +82,8 @@ struct DataPacketSlot
 	};
 };
 
+constexpr unsigned short friendLocationSlot = 1000;
+
 struct IDataPacket : IncomingPacket
 {
 	unsigned char scope;
