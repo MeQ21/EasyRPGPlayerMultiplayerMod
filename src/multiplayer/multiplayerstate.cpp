@@ -77,6 +77,13 @@ void updateMapInfoDisplay()
 	if (!scene_map) {
 		return;
 	}
+	// When the game builds a new map screen (loading a save, back from the title...) the box
+	// is still on the old one, which is no longer drawn: make it again on the current one.
+	const DrawableList& map_list = scene_map->GetDrawableList();
+	if (map_info_sprite && std::find(map_list.begin(), map_list.end(), map_info_sprite.get()) == map_list.end()) {
+		map_info_sprite.reset();
+		map_info_text.clear();
+	}
 	if (!map_info_sprite) {
 		auto old_list = &DrawableMgr::GetLocalList();
 		DrawableMgr::SetLocalList(&scene_map->GetDrawableList());
