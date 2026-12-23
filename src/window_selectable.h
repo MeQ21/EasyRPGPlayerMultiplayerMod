@@ -124,7 +124,7 @@ protected:
 	 * empty space doesn't confirm. Only runs when the pointer moved or clicked,
 	 * so a resting mouse never fights the keyboard.
 	 */
-	void UpdateMouse();
+	void UpdateMouse(bool force = false);
 	Point last_mouse_pos;
 };
 
