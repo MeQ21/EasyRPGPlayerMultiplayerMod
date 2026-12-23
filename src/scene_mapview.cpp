@@ -33,6 +33,7 @@
 #include "tilemap.h"
 #include "multiplayer/multiplayercharacter.h"
 #include "multiplayer/nametags.h"
+#include "multiplayer/settings.h"
 #include "multiplayer/teleport_finder.h"
 
 #include <algorithm>
@@ -687,7 +688,7 @@ void MapView::LayoutLabels() {
 		if (!marker.label) {
 			continue;
 		}
-		if (!marker.on_screen) {
+		if (!marker.on_screen || !Settings::mapTeleportLabels) {
 			marker.label->SetVisible(false);
 			continue;
 		}

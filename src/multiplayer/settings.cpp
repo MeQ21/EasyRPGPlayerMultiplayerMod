@@ -25,6 +25,7 @@ namespace Settings
 	bool joinMessages = true;
 	bool offscreenArrows = true;
 	bool teleportDirections = false;
+	bool mapTeleportLabels = true;
 	bool pathDebugging = false;
 	bool mapInfoDisplay = false;
 	bool clickToWalk = true;
@@ -116,6 +117,7 @@ namespace Settings
 			{ "Join messages", "Show info messages about players connecting to the game", SettingType::Switch, &joinMessages},
 			{ "Offscreen arrows", "Show arrows at screen edges pointing to offscreen players", SettingType::Switch, &offscreenArrows },
 			{ "Teleport directions", "Show the destination of teleport events", SettingType::Switch, &teleportDirections },
+			{ "Map teleport labels", "Show teleport destination names on the map", SettingType::Switch, &mapTeleportLabels },
 			{ "Path debugging", "Show path distances on passable tiles and X on impassable tiles", SettingType::Switch, &pathDebugging },
 			{ "Map and tile info", "Show the current map ID and your tile coordinates", SettingType::Switch, &mapInfoDisplay },
 			{ "Click to walk", "Click or tap the map to walk there; double click to use what is there", SettingType::Switch, &clickToWalk }
@@ -197,6 +199,7 @@ namespace Settings
 					{ "Join messages", { "Mensajes de conexión", "Muestra avisos cuando otros jugadores se conectan al juego" } },
 					{ "Offscreen arrows", { "Flechas fuera de pantalla", "Muestra flechas en los bordes hacia jugadores fuera de pantalla" } },
 					{ "Teleport directions", { "Direcciones de teletransporte", "Muestra el destino de los eventos de teletransporte" } },
+					{ "Map teleport labels", { "Nombres de teletransporte en mapa", "Muestra los nombres de destino de los teletransportes en el mapa" } },
 					{ "Path debugging", { "Depuración de rutas", "Muestra distancias alcanzables y casillas no transitables" } },
 					{ "Map and tile info", { "Información de mapa y casilla", "Muestra el ID del mapa actual y tus coordenadas de casilla" } },
 					{ "Click to walk", { "Clic para caminar", "Haz clic o toca el mapa para caminar; doble clic para usar lo que hay" } }
@@ -221,6 +224,7 @@ namespace Settings
 					{ "Join messages", { "Сообщения о входе", "Показывать уведомления о подключении игроков к игре" } },
 					{ "Offscreen arrows", { "Стрелки за экраном", "Показывать стрелки у краёв экрана к игрокам вне экрана" } },
 					{ "Teleport directions", { "Направления телепортации", "Показывать место назначения событий телепортации" } },
+					{ "Map teleport labels", { "Подписи телепортов на карте", "Показывать названия мест назначения телепортов на карте" } },
 					{ "Path debugging", { "Отладка пути", "Показывать достижимые расстояния и непроходимые клетки" } },
 					{ "Map and tile info", { "Информация о карте и клетке", "Показывать ID карты и координаты вашей клетки" } },
 					{ "Click to walk", { "Ходьба по клику", "Нажмите на карту, чтобы идти туда; двойной клик — использовать то, что там" } }

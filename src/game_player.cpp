@@ -17,6 +17,7 @@
 
 // Headers
 #include "game_player.h"
+#include <limits>
 #include "async_handler.h"
 #include "game_actor.h"
 #include "game_map.h"
@@ -586,8 +587,9 @@ bool Game_Player::PlanClickPath(int target_x, int target_y) {
 	}
 
 	// Tapping helps you walk to what you see; it doesn't find long ways around for you.
-	// A route stays on the screen and is at most a bit longer than the straight distance.
-	// When that isn't enough, the hero walks up to the obstacle instead (closest tile).
+	// A route stays on the screen and is at most a bit longer than the straight distance
+	// (except in mazes, see maze_search). When that isn't enough, the hero walks up to
+	// the obstacle instead (closest tile).
 	const bool loop_x = Game_Map::LoopHorizontal();
 	const bool loop_y = Game_Map::LoopVertical();
 	const int screen_cols = Player::screen_width / TILE_SIZE + 1;
@@ -613,7 +615,11 @@ bool Game_Player::PlanClickPath(int target_x, int target_y) {
 		return std::abs(WrappedDelta(x, target_x, w, loop_x)) + std::abs(WrappedDelta(y, target_y, h, loop_y));
 	};
 	const int straight = straight_distance(GetX(), GetY());
-	const int max_steps = straight + std::max(kClickDetourMin, straight / 2);
+	int max_steps = straight + std::max(kClickDetourMin, straight / 2);
+	// Mazes: when the short search fails only because the way is longer than that,
+	// search once more without the length limit (still on screen and within
+	// kClickSearchLimit tiles). Open ground and walls never need the second search.
+	bool maze_search = false;
 
 	const int facing_mask = GetClickTargetFacingMask(target_x, target_y);
 	// First try to reach the target from the side its door needs, then from anywhere
@@ -651,6 +657,7 @@ bool Game_Player::PlanClickPath(int target_x, int target_y) {
 		// Reached tile closest to the target (the first one found is also the nearest to walk)
 		int closest = start;
 		int closest_distance = straight;
+		bool cut_by_length = false;
 		for (size_t qi = 0; qi < queue.size() && qi < kClickSearchLimit; ++qi) {
 			const int x = queue[qi] % w;
 			const int y = queue[qi] / w;
@@ -673,7 +680,11 @@ bool Game_Player::PlanClickPath(int target_x, int target_y) {
 					best_adjacent = queue[qi];
 					adjacent_dir = d;
 				}
-				if (!Game_Map::IsValid(nx, ny) || dist[queue[qi]] + 1 > max_steps || !on_screen(nx, ny)) {
+				if (!Game_Map::IsValid(nx, ny) || !on_screen(nx, ny)) {
+					continue;
+				}
+				if (dist[queue[qi]] + 1 > max_steps) {
+					cut_by_length = true;
 					continue;
 				}
 				const int ni = ny * w + nx;
@@ -696,6 +707,13 @@ bool Game_Player::PlanClickPath(int target_x, int target_y) {
 
 		int goal = found >= 0 ? found : best_adjacent;
 		bool walk_up_to = false;
+		if (goal < 0 && cut_by_length && !maze_search) {
+			// The way exists but winds around (a maze): search this pass again, unlimited length
+			maze_search = true;
+			max_steps = std::numeric_limits<int>::max();
+			--pass;
+			continue;
+		}
 		if (goal < 0) {
 			const bool last_pass = pass == 1 || facing_mask == Multiplayer::kAnyFacingMask;
 			if (!last_pass || closest == start) {
