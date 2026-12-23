@@ -19,6 +19,7 @@
 #define EP_SCENE_MAPVIEW_H
 
 #include "drawable.h"
+#include "point.h"
 #include "rect.h"
 #include "sprite.h"
 #include "tilemap_layer.h"
@@ -91,6 +92,12 @@ private:
 	struct MapMarker {
 		std::unique_ptr<Sprite> dot;
 		std::unique_ptr<Sprite> label;
+		// Thin line from the pin to its name when the name had to be piled away from it
+		std::unique_ptr<Sprite> line;
+		Point line_from;
+		Point line_to;
+		// Teleport events this pin stands for; the pin follows them when they move
+		std::vector<int> event_ids;
 		// World position in map pixels (tile size 16), centre of the tile
 		double world_x = 0.0;
 		double world_y = 0.0;
@@ -112,6 +119,7 @@ private:
 	bool ToScreen(double world_x, double world_y, int margin, int& screen_x, int& screen_y) const;
 	bool PlaceMarker(MapMarker& marker);
 	void LayoutLabels();
+	void FollowTeleportEvents();
 	void RedrawMap();
 	bool UpdateCamera(bool center_on_cursor = false);
 	void UpdateCursorSprite();

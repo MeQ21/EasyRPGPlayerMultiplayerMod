@@ -19,6 +19,7 @@
 
 #include "bitmap.h"
 #include "font.h"
+#include "game_event.h"
 #include "game_map.h"
 #include "game_player.h"
 #include "game_system.h"
@@ -60,6 +61,7 @@ namespace {
 	constexpr Drawable::Z_t z_map_above = z_overlay + 0x10000;
 	constexpr Drawable::Z_t z_characters_above = z_overlay + 0x10100;
 	constexpr Drawable::Z_t z_teleport_dot = z_overlay + 0x20000;
+	constexpr Drawable::Z_t z_teleport_line = z_teleport_dot - 1;
 	constexpr Drawable::Z_t z_teleport_label = z_teleport_dot + 1;
 	constexpr Drawable::Z_t z_player_label = z_teleport_dot + 2;
 	constexpr Drawable::Z_t z_cursor = z_teleport_dot + 3;
@@ -79,6 +81,8 @@ namespace {
 		Color(190, 255, 90, 255),
 	};
 	constexpr int label_gap = 2;
+	// How many rows above and below its pin a teleport name may be piled
+	constexpr int max_label_pile = 32;
 	constexpr size_t max_label_bytes = 28;
 
 	int Wrap(int value, int size) {
@@ -194,6 +198,47 @@ namespace {
 
 	bool Overlaps(const Rect& a, const Rect& b) {
 		return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+	}
+
+	// Thin line in the teleport colour with a black outline, from one point to another (screen pixels)
+	BitmapRef CreateLineBitmap(Point from, Point to, Color color) {
+		const int left = std::min(from.x, to.x) - 1;
+		const int top = std::min(from.y, to.y) - 1;
+		BitmapRef bitmap = Bitmap::Create(std::abs(to.x - from.x) + 3, std::abs(to.y - from.y) + 3, true);
+		if (!bitmap) {
+			return bitmap;
+		}
+		bitmap->Clear();
+		std::vector<Point> points;
+		int x = from.x;
+		int y = from.y;
+		const int dx = std::abs(to.x - from.x);
+		const int dy = -std::abs(to.y - from.y);
+		const int sx = from.x < to.x ? 1 : -1;
+		const int sy = from.y < to.y ? 1 : -1;
+		int error = dx + dy;
+		while (true) {
+			points.emplace_back(x - left, y - top);
+			if (x == to.x && y == to.y) {
+				break;
+			}
+			const int e2 = 2 * error;
+			if (e2 >= dy) {
+				error += dy;
+				x += sx;
+			}
+			if (e2 <= dx) {
+				error += dx;
+				y += sy;
+			}
+		}
+		for (const Point& p : points) {
+			bitmap->FillRect(Rect(p.x - 1, p.y - 1, 3, 3), color_black);
+		}
+		for (const Point& p : points) {
+			bitmap->FillRect(Rect(p.x, p.y, 1, 1), color);
+		}
+		return bitmap;
 	}
 
 	void SetZIfChanged(Sprite& sprite, Drawable::Z_t z) {
@@ -368,6 +413,9 @@ void MapView::InitializeTeleportMarkers() {
 		}
 
 		MapMarker marker;
+		for (size_t index : members) {
+			marker.event_ids.push_back(teleports[index].event_id);
+		}
 		marker.world_x = (first.event_x + total_x / members.size()) * TILE_SIZE + TILE_SIZE / 2.0;
 		marker.world_y = (first.event_y + total_y / members.size()) * TILE_SIZE + TILE_SIZE / 2.0;
 		marker.dot = CreateMarkerSprite(CreateDiamondBitmap(teleport_color, 9), z_teleport_dot, true);
@@ -642,27 +690,8 @@ void MapView::LayoutLabels() {
 		}
 	}
 
-	auto try_place = [&](Sprite& label, std::initializer_list<Point> positions) {
-		const int width = label.GetBitmap()->GetWidth();
-		const int height = label.GetBitmap()->GetHeight();
-		for (const Point& position : positions) {
-			const Rect rect(position.x, position.y, width, height);
-			if (rect.x < 0 || rect.y < 0 || rect.x + width > view_width || rect.y + height > view_height) {
-				continue;
-			}
-			if (std::any_of(taken.begin(), taken.end(), [&rect](const Rect& other) { return Overlaps(rect, other); })) {
-				continue;
-			}
-			taken.push_back(rect);
-			label.SetX(rect.x);
-			label.SetY(rect.y);
-			label.SetVisible(true);
-			return;
-		}
-		label.SetVisible(false);
-	};
-
-	// Names of players go above their head, or under their feet when there is no room
+	// Names of players go above their head (under their feet at the top of the screen).
+	// They are always shown, even on top of each other, so nobody disappears in a crowd.
 	auto place_character_label = [&](Sprite* label, const LiveSprite* live) {
 		if (!label) {
 			return;
@@ -673,8 +702,13 @@ void MapView::LayoutLabels() {
 		}
 		const int width = label->GetBitmap()->GetWidth();
 		const int height = label->GetBitmap()->GetHeight();
-		const int x = live->screen_x - width / 2;
-		try_place(*label, { Point(x, live->screen_y - live->screen_height - height), Point(x, live->screen_y + 1) });
+		int y = live->screen_y - live->screen_height - height;
+		if (y < 0) {
+			y = live->screen_y + 1;
+		}
+		label->SetX(std::clamp(live->screen_x - width / 2, 0, std::max(0, view_width - width)));
+		label->SetY(std::clamp(y, 0, std::max(0, view_height - height)));
+		label->SetVisible(true);
 	};
 
 	const auto self = event_sprites.find(self_sprite);
@@ -683,26 +717,130 @@ void MapView::LayoutLabels() {
 		place_character_label(entry.second.label.get(), &entry.second.live);
 	}
 
-	// Teleport names go right of their pin, else left; a pin under the cursor puts it outside the cursor
+	// Teleport names go right of their pin, else left; a pin under the cursor puts it outside the
+	// cursor. When pins are close together the names pile up above and below instead of hiding;
+	// a name that ends up away from its pin gets a thin line pointing to the pin. Every name is shown.
 	for (MapMarker& marker : teleport_markers) {
 		if (!marker.label) {
 			continue;
 		}
 		if (!marker.on_screen || !Settings::mapTeleportLabels) {
 			marker.label->SetVisible(false);
+			if (marker.line) {
+				marker.line->SetVisible(false);
+			}
 			continue;
 		}
 		const int width = marker.label->GetBitmap()->GetWidth();
 		const int height = marker.label->GetBitmap()->GetHeight();
 		const int half_dot = marker.dot->GetBitmap()->GetWidth() / 2;
-		const int y = marker.screen_y - height / 2;
+		const int base_y = marker.screen_y - height / 2;
 		int right_x = marker.screen_x + half_dot + label_gap;
 		int left_x = marker.screen_x - half_dot - label_gap - width;
 		if (cursor_rect.width > 0 && Overlaps(cursor_rect, Rect(marker.screen_x, marker.screen_y, 1, 1))) {
 			right_x = cursor_rect.x + cursor_rect.width + label_gap;
 			left_x = cursor_rect.x - label_gap - width;
 		}
-		try_place(*marker.label, { Point(right_x, y), Point(left_x, y) });
+		const int max_x = std::max(0, view_width - width);
+		const int max_y = std::max(0, view_height - height);
+		auto free_at = [&](int x, int y, Rect& rect) {
+			rect = Rect(std::clamp(x, 0, max_x), std::clamp(y, 0, max_y), width, height);
+			return std::none_of(taken.begin(), taken.end(), [&rect](const Rect& other) { return Overlaps(rect, other); });
+		};
+		Rect rect;
+		bool placed = false;
+		for (int row = 0; row <= max_label_pile && !placed; ++row) {
+			for (int side : { -1, 1 }) {
+				if (row == 0 && side > 0) {
+					break;
+				}
+				const int y = base_y + side * row * (height + 1);
+				if (free_at(right_x, y, rect) || free_at(left_x, y, rect)) {
+					placed = true;
+					break;
+				}
+			}
+		}
+		if (!placed) {
+			// No free room anywhere near: still shown, on top of the others
+			free_at(right_x, base_y, rect);
+		}
+		taken.push_back(rect);
+		marker.label->SetX(rect.x);
+		marker.label->SetY(rect.y);
+		marker.label->SetVisible(true);
+
+		// Next to its pin: no line. Piled away from it: a line from the pin to the name.
+		const bool beside_pin = marker.screen_y >= rect.y - 1 && marker.screen_y <= rect.y + height
+			&& rect.x <= marker.screen_x + half_dot + label_gap + 1
+			&& rect.x + width >= marker.screen_x - half_dot - label_gap - 1;
+		if (beside_pin) {
+			if (marker.line) {
+				marker.line->SetVisible(false);
+			}
+			continue;
+		}
+		const Point from(marker.screen_x, marker.screen_y);
+		const Point to(std::clamp(marker.screen_x, rect.x, rect.x + width - 1),
+			std::clamp(marker.screen_y, rect.y, rect.y + height - 1));
+		if (!marker.line || from.x != marker.line_from.x || from.y != marker.line_from.y
+				|| to.x != marker.line_to.x || to.y != marker.line_to.y) {
+			marker.line = CreateMarkerSprite(CreateLineBitmap(from, to, teleport_color), z_teleport_line, false);
+			marker.line_from = from;
+			marker.line_to = to;
+		}
+		if (marker.line) {
+			marker.line->SetX(std::min(from.x, to.x) - 1);
+			marker.line->SetY(std::min(from.y, to.y) - 1);
+			marker.line->SetVisible(true);
+		}
+	}
+}
+
+void MapView::FollowTeleportEvents() {
+	// Teleport events that walk around (NPCs that take you somewhere): the pin moves with them
+	constexpr double pixel_scale = SCREEN_TILE_SIZE / TILE_SIZE;
+	const double period_x = Game_Map::LoopHorizontal() ? map_width * TILE_SIZE : 0.0;
+	const double period_y = Game_Map::LoopVertical() ? map_height * TILE_SIZE : 0.0;
+	auto toward = [](double value, double reference, double period) {
+		return period > 0.0 ? value - period * std::round((value - reference) / period) : value;
+	};
+	for (MapMarker& marker : teleport_markers) {
+		double total_x = 0.0;
+		double total_y = 0.0;
+		int count = 0;
+		double first_x = 0.0;
+		double first_y = 0.0;
+		for (int id : marker.event_ids) {
+			Game_Event* event = Game_Map::GetEvent(id);
+			if (!event) {
+				continue;
+			}
+			double x = event->GetSpriteX() / pixel_scale + TILE_SIZE / 2.0;
+			double y = event->GetSpriteY() / pixel_scale + TILE_SIZE / 2.0;
+			if (count == 0) {
+				first_x = x;
+				first_y = y;
+			} else {
+				x = toward(x, first_x, period_x);
+				y = toward(y, first_y, period_y);
+			}
+			total_x += x;
+			total_y += y;
+			++count;
+		}
+		if (count == 0) {
+			continue;
+		}
+		const double x = total_x / count;
+		const double y = total_y / count;
+		if (x != marker.world_x || y != marker.world_y) {
+			marker.world_x = x;
+			marker.world_y = y;
+			if (PlaceMarker(marker)) {
+				labels_dirty = true;
+			}
+		}
 	}
 }
 
@@ -719,6 +857,7 @@ void MapView::UpdateMarkers() {
 		}
 		labels_dirty = true;
 	}
+	FollowTeleportEvents();
 	UpdateLiveSprites();
 	if (labels_dirty) {
 		labels_dirty = false;
