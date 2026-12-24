@@ -49,6 +49,7 @@ class Sprite_Character;
 class MapView {
 public:
 	explicit MapView(Scene_Map& map_scene);
+	~MapView();
 
 	/** Call once per frame from the map scene, before the game update. */
 	void Update();
@@ -98,6 +99,13 @@ private:
 		Point line_to;
 		// Teleport events this pin stands for; the pin follows them when they move
 		std::vector<int> event_ids;
+		// Destination name; drawn white while the cursor is on the pin or a path leads to it
+		std::string label_text;
+		BitmapRef label_bitmap;
+		BitmapRef label_white_bitmap;
+		BitmapRef dot_bitmap;
+		BitmapRef dot_white_bitmap;
+		bool highlighted = false;
 		// World position in map pixels (tile size 16), centre of the tile
 		double world_x = 0.0;
 		double world_y = 0.0;
@@ -120,6 +128,21 @@ private:
 	bool PlaceMarker(MapMarker& marker);
 	void LayoutLabels();
 	void FollowTeleportEvents();
+	void UpdateHighlights();
+	void UpdatePathLine();
+	void StartPathToCursor();
+	void SetProgress(double fraction);
+	// Mouse and touch: tap/click selects a tile, holding it shows a path there, dragging
+	// scrolls, the wheel or a pinch zooms, the corner buttons zoom, a two finger tap closes
+	void UpdatePointer(std::chrono::steady_clock::time_point now);
+	void CreateButtons();
+	int ButtonAt(const Point& pos) const;
+	void PressButton(int button);
+	bool TileAt(const Point& pos, int& tile_x, int& tile_y) const;
+	void SelectTile(int tile_x, int tile_y);
+	void PanBy(int tiles_x, int tiles_y);
+	// What the teleport names were last laid out for (see LayoutLabels)
+	std::vector<int> teleport_layout_key;
 	void RedrawMap();
 	bool UpdateCamera(bool center_on_cursor = false);
 	void UpdateCursorSprite();
@@ -148,6 +171,29 @@ private:
 	int marker_camera_y = -1;
 	double marker_zoom = 0.0;
 	std::chrono::steady_clock::time_point cancel_started;
+	// Z: a tap zooms in when released, holding it shows a path to the tile under the cursor
+	std::chrono::steady_clock::time_point decision_started;
+	bool decision_held = false;
+	bool path_started = false;
+	// The path line drawn on the map, and what it was last drawn for
+	std::unique_ptr<Sprite> path_sprite;
+	std::vector<int> path_key;
+	// Pointer (mouse, or the first finger) while pressed
+	std::chrono::steady_clock::time_point pointer_started;
+	Point pointer_start;
+	Point pointer_last;
+	double pan_x = 0.0;
+	double pan_y = 0.0;
+	bool pointer_down = false;
+	bool pointer_dragging = false;
+	bool pointer_hold_done = false;
+	// After a pinch, the finger left on the screen does nothing until it is lifted
+	bool pointer_blocked = false;
+	int pressed_button = -1;
+	float pinch_base = 0.0f;
+	// Zoom in, zoom out: small buttons in the top right corner (touch screens only)
+	std::unique_ptr<Sprite> buttons[2];
+	Rect button_rects[2];
 	int map_width = 0;
 	int map_height = 0;
 	int cursor_x = 0;
@@ -156,6 +202,10 @@ private:
 	int camera_y = 0;
 	int progress_width = -1;
 	double zoom = 1.0;
+	// The map's background (panorama), and a copy scaled to the last zoom it was drawn at
+	BitmapRef panorama;
+	BitmapRef panorama_scaled;
+	double panorama_scale = 0.0;
 	double min_zoom = 1.0;
 	bool cancel_held = false;
 	bool closed = false;

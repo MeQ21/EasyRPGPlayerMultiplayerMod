@@ -19,6 +19,7 @@
 
 #include "bitmap.h"
 #include "font.h"
+#include "baseui.h"
 #include "game_event.h"
 #include "game_map.h"
 #include "game_player.h"
@@ -26,6 +27,7 @@
 #include "input.h"
 #include "main_data.h"
 #include "output.h"
+#include "plane.h"
 #include "point.h"
 #include "player.h"
 #include "scene_map.h"
@@ -35,14 +37,34 @@
 #include "multiplayer/multiplayercharacter.h"
 #include "multiplayer/nametags.h"
 #include "multiplayer/settings.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 #include "multiplayer/teleport_finder.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <limits>
 
 namespace {
-	constexpr char instructions_text[] = "Use Z/X to zoom in/out. Hold X to exit";
-	constexpr auto exit_hold_duration = std::chrono::seconds(2);
+	constexpr char instructions_text[] = "Z/X: zoom in/out. Hold Z: path here. Hold X: exit";
+	// Holding Z this long shows a path to the cursor; shorter taps zoom in when released
+	constexpr auto path_hold_duration = std::chrono::milliseconds(900);
+	// Touching or clicking a tile and holding still this long shows a path to it
+	constexpr auto touch_hold_duration = std::chrono::milliseconds(600);
+	// Holding X this long closes the viewer; shorter taps zoom out when released
+	constexpr auto exit_hold_duration = path_hold_duration;
+	// A press that moves more than this many pixels is a drag (scrolls), not a tap
+	constexpr int drag_threshold = 4;
+	// A pinch zooms one step each time the fingers get this much further apart or closer
+	constexpr float pinch_step = 1.5f;
+	constexpr int button_size = 19;
+	// Zoom in, zoom out (touch screens only; a two finger tap closes the viewer)
+	constexpr int button_count = 2;
+	constexpr int button_gap = 6;
+	// Space between the buttons and the screen edge
+	constexpr int button_margin = 4;
 	constexpr int exit_progress_width = 32;
 	constexpr int cursor_edge_margin = 2;
 	constexpr double max_zoom = 4.0;
@@ -57,6 +79,8 @@ namespace {
 	// Inside its layer: tiles below, characters below, tiles above, characters above, then markers.
 	constexpr Drawable::Z_t z_overlay = Priority_Maximum;
 	constexpr Drawable::Z_t z_map_below = z_overlay;
+	// The path line (white, outlined in black like in the game): over the ground, under the characters
+	constexpr Drawable::Z_t z_path_line = z_overlay + 0xFF;
 	constexpr Drawable::Z_t z_characters_below = z_overlay + 0x100;
 	constexpr Drawable::Z_t z_map_above = z_overlay + 0x10000;
 	constexpr Drawable::Z_t z_characters_above = z_overlay + 0x10100;
@@ -82,7 +106,7 @@ namespace {
 	};
 	constexpr int label_gap = 2;
 	// How many rows above and below its pin a teleport name may be piled
-	constexpr int max_label_pile = 32;
+	constexpr int max_label_pile = 24;
 	constexpr size_t max_label_bytes = 28;
 
 	int Wrap(int value, int size) {
@@ -250,7 +274,10 @@ namespace {
 
 MapView::MapView(Scene_Map& map_scene) : map_scene(map_scene) {
 	map_id = Game_Map::GetMapId();
+	// Two fingers pinch to zoom here, and a two finger tap goes back (closes) instead of pressing B
+	BaseUi::SetTwoFingerTapEnabled(false);
 	Start();
+	CreateButtons();
 	// Lay the name tags out again now that the instructions exist
 	labels_dirty = true;
 }
@@ -325,6 +352,10 @@ void MapView::InitializeMap() {
 	if (!chipset) {
 		Output::Warning("MapView: Current map chipset is unavailable");
 		return;
+	}
+
+	if (const Plane* plane = map_scene.spriteset->GetPanoramaPlane()) {
+		panorama = plane->GetBitmap();
 	}
 
 	lower_tiles.reset(new TilemapLayer(0));
@@ -418,10 +449,11 @@ void MapView::InitializeTeleportMarkers() {
 		}
 		marker.world_x = (first.event_x + total_x / members.size()) * TILE_SIZE + TILE_SIZE / 2.0;
 		marker.world_y = (first.event_y + total_y / members.size()) * TILE_SIZE + TILE_SIZE / 2.0;
-		marker.dot = CreateMarkerSprite(CreateDiamondBitmap(teleport_color, 9), z_teleport_dot, true);
-		marker.label = CreateMarkerSprite(
-			CreateTagBitmap(ShortenLabel(Multiplayer::GetMapLocationName(first.target_map_id)), teleport_color),
-			z_teleport_label, false);
+		marker.dot_bitmap = CreateDiamondBitmap(teleport_color, 9);
+		marker.dot = CreateMarkerSprite(marker.dot_bitmap, z_teleport_dot, true);
+		marker.label_text = ShortenLabel(Multiplayer::GetMapLocationName(first.target_map_id));
+		marker.label_bitmap = CreateTagBitmap(marker.label_text, teleport_color);
+		marker.label = CreateMarkerSprite(marker.label_bitmap, z_teleport_label, false);
 		if (marker.dot) {
 			teleport_markers.push_back(std::move(marker));
 		}
@@ -672,16 +704,16 @@ void MapView::LayoutLabels() {
 	const int view_height = GetViewportHeight();
 	std::vector<Rect> taken;
 
-	// The cursor, the instructions and the teleport pins are never covered by a name
-	Rect cursor_rect;
-	if (cursor_sprite && cursor_sprite->GetBitmap()) {
-		const int size = static_cast<int>(std::lround(TILE_SIZE * std::max(1.0, zoom)));
-		cursor_rect = Rect(cursor_sprite->GetX(), cursor_sprite->GetY(), size, size);
-		taken.push_back(cursor_rect);
-	}
+	// The instructions and the teleport pins are never covered by a name. The cursor is left out on
+	// purpose: names stay put while it moves instead of jumping out of its way.
 	if (instructions && instructions->GetBitmap()) {
 		taken.emplace_back(instructions->GetX(), instructions->GetY(),
 			instructions->GetBitmap()->GetWidth(), instructions->GetBitmap()->GetHeight());
+	}
+	for (const Rect& rect : button_rects) {
+		if (rect.width > 0) {
+			taken.push_back(rect);
+		}
 	}
 	for (const MapMarker& marker : teleport_markers) {
 		if (marker.on_screen) {
@@ -717,9 +749,27 @@ void MapView::LayoutLabels() {
 		place_character_label(entry.second.label.get(), &entry.second.live);
 	}
 
-	// Teleport names go right of their pin, else left; a pin under the cursor puts it outside the
-	// cursor. When pins are close together the names pile up above and below instead of hiding;
-	// a name that ends up away from its pin gets a thin line pointing to the pin. Every name is shown.
+	// Teleport names. Only laid out again when the pins or the view changed (moving the cursor or players
+	// walking around don't move them), since the search below looks at many spots.
+	std::vector<int> layout_key = { view_width, view_height, Settings::mapTeleportLabels ? 1 : 0 };
+	for (const MapMarker& marker : teleport_markers) {
+		layout_key.push_back(marker.on_screen ? 1 : 0);
+		layout_key.push_back(marker.screen_x);
+		layout_key.push_back(marker.screen_y);
+	}
+	if (layout_key == teleport_layout_key) {
+		return;
+	}
+	teleport_layout_key = std::move(layout_key);
+
+	// Each name goes to the free spot closest to its pin: right or left of it, above or below it,
+	// or piled a few rows further. Names are never dropped and never put on top of another name
+	// while there is room; a name that ends up away from its pin gets a thin line to it.
+	struct Spot {
+		Rect rect;
+		int cost;
+	};
+	std::vector<Spot> spots;
 	for (MapMarker& marker : teleport_markers) {
 		if (!marker.label) {
 			continue;
@@ -734,55 +784,71 @@ void MapView::LayoutLabels() {
 		const int width = marker.label->GetBitmap()->GetWidth();
 		const int height = marker.label->GetBitmap()->GetHeight();
 		const int half_dot = marker.dot->GetBitmap()->GetWidth() / 2;
-		const int base_y = marker.screen_y - height / 2;
-		int right_x = marker.screen_x + half_dot + label_gap;
-		int left_x = marker.screen_x - half_dot - label_gap - width;
-		if (cursor_rect.width > 0 && Overlaps(cursor_rect, Rect(marker.screen_x, marker.screen_y, 1, 1))) {
-			right_x = cursor_rect.x + cursor_rect.width + label_gap;
-			left_x = cursor_rect.x - label_gap - width;
-		}
+		const int px = marker.screen_x;
+		const int py = marker.screen_y;
+		const int base_y = py - height / 2;
+		const int right_x = px + half_dot + label_gap;
+		const int left_x = px - half_dot - label_gap - width;
 		const int max_x = std::max(0, view_width - width);
 		const int max_y = std::max(0, view_height - height);
-		auto free_at = [&](int x, int y, Rect& rect) {
-			rect = Rect(std::clamp(x, 0, max_x), std::clamp(y, 0, max_y), width, height);
-			return std::none_of(taken.begin(), taken.end(), [&rect](const Rect& other) { return Overlaps(rect, other); });
+		// How far the name is from its pin (squared), with a small preference for right, left, centre
+		auto add = [&](int x, int y, int order) {
+			const Rect rect(std::clamp(x, 0, max_x), std::clamp(y, 0, max_y), width, height);
+			const int dx = std::max({ rect.x - px, 0, px - (rect.x + width) });
+			const int dy = std::max({ rect.y - py, 0, py - (rect.y + height) });
+			spots.push_back({ rect, (dx * dx + dy * dy) * 4 + order });
 		};
-		Rect rect;
-		bool placed = false;
-		for (int row = 0; row <= max_label_pile && !placed; ++row) {
-			for (int side : { -1, 1 }) {
-				if (row == 0 && side > 0) {
-					break;
-				}
-				const int y = base_y + side * row * (height + 1);
-				if (free_at(right_x, y, rect) || free_at(left_x, y, rect)) {
-					placed = true;
-					break;
+		spots.clear();
+		const int row_step = height + 1;
+		for (int row = -max_label_pile; row <= max_label_pile; ++row) {
+			const int y = base_y + row * row_step;
+			add(right_x, y, 0);
+			add(left_x, y, 1);
+			if (row != 0) {
+				add(px - width / 2, y, 2);
+			}
+			// A bit further out to the sides
+			for (int step = 1; step <= 3; ++step) {
+				add(right_x + step * width / 2, y, 3);
+				add(left_x - step * width / 2, y, 3);
+			}
+		}
+		std::sort(spots.begin(), spots.end(), [](const Spot& a, const Spot& b) { return a.cost < b.cost; });
+		const Spot* chosen = nullptr;
+		for (const Spot& spot : spots) {
+			if (std::none_of(taken.begin(), taken.end(), [&spot](const Rect& other) { return Overlaps(spot.rect, other); })) {
+				chosen = &spot;
+				break;
+			}
+		}
+		if (!chosen) {
+			// The screen is full: the spot covering the fewest other names, still shown
+			size_t fewest = std::numeric_limits<size_t>::max();
+			for (const Spot& spot : spots) {
+				const size_t covered = std::count_if(taken.begin(), taken.end(),
+					[&spot](const Rect& other) { return Overlaps(spot.rect, other); });
+				if (covered < fewest) {
+					fewest = covered;
+					chosen = &spot;
 				}
 			}
 		}
-		if (!placed) {
-			// No free room anywhere near: still shown, on top of the others
-			free_at(right_x, base_y, rect);
-		}
+		const Rect rect = chosen->rect;
 		taken.push_back(rect);
 		marker.label->SetX(rect.x);
 		marker.label->SetY(rect.y);
 		marker.label->SetVisible(true);
 
-		// Next to its pin: no line. Piled away from it: a line from the pin to the name.
-		const bool beside_pin = marker.screen_y >= rect.y - 1 && marker.screen_y <= rect.y + height
-			&& rect.x <= marker.screen_x + half_dot + label_gap + 1
-			&& rect.x + width >= marker.screen_x - half_dot - label_gap - 1;
-		if (beside_pin) {
+		// Right next to its pin: no line. Further away: a line from the pin to the name.
+		const Point to(std::clamp(px, rect.x, rect.x + width - 1), std::clamp(py, rect.y, rect.y + height - 1));
+		const int reach = half_dot + label_gap + 1;
+		if (std::abs(to.x - px) <= reach && std::abs(to.y - py) <= reach) {
 			if (marker.line) {
 				marker.line->SetVisible(false);
 			}
 			continue;
 		}
-		const Point from(marker.screen_x, marker.screen_y);
-		const Point to(std::clamp(marker.screen_x, rect.x, rect.x + width - 1),
-			std::clamp(marker.screen_y, rect.y, rect.y + height - 1));
+		const Point from(px, py);
 		if (!marker.line || from.x != marker.line_from.x || from.y != marker.line_from.y
 				|| to.x != marker.line_to.x || to.y != marker.line_to.y) {
 			marker.line = CreateMarkerSprite(CreateLineBitmap(from, to, teleport_color), z_teleport_line, false);
@@ -858,6 +924,8 @@ void MapView::UpdateMarkers() {
 		labels_dirty = true;
 	}
 	FollowTeleportEvents();
+	UpdateHighlights();
+	UpdatePathLine();
 	UpdateLiveSprites();
 	if (labels_dirty) {
 		labels_dirty = false;
@@ -964,6 +1032,29 @@ void MapView::RedrawMap() {
 
 	const int camera_ox = camera_x * TILE_SIZE;
 	const int camera_oy = camera_y * TILE_SIZE;
+	// The background goes under the tiles, scrolling and zooming with the map.
+	// It is scaled once per zoom level; each redraw is a single tiled copy.
+	if (panorama && panorama->GetWidth() > 0 && panorama->GetHeight() > 0) {
+		if (panorama_scale != render_scale || !panorama_scaled) {
+			panorama_scale = render_scale;
+			const int scaled_width = std::max(1, static_cast<int>(std::lround(panorama->GetWidth() * render_scale)));
+			const int scaled_height = std::max(1, static_cast<int>(std::lround(panorama->GetHeight() * render_scale)));
+			if (scaled_width == panorama->GetWidth() && scaled_height == panorama->GetHeight()) {
+				panorama_scaled = panorama;
+			} else {
+				panorama_scaled = Bitmap::Create(scaled_width, scaled_height, color_black);
+				if (panorama_scaled) {
+					panorama_scaled->StretchBlit(panorama_scaled->GetRect(), *panorama, panorama->GetRect(), Opacity::Opaque());
+				}
+			}
+		}
+		if (panorama_scaled) {
+			render_bitmap->TiledBlit(
+				static_cast<int>(std::lround(camera_ox * render_scale)),
+				static_cast<int>(std::lround(camera_oy * render_scale)),
+				panorama_scaled->GetRect(), *panorama_scaled, render_bitmap->GetRect(), Opacity::Opaque());
+		}
+	}
 	lower_tiles->SetOx(camera_ox);
 	lower_tiles->SetOy(camera_oy);
 	upper_tiles->SetOx(camera_ox);
@@ -993,13 +1084,14 @@ void MapView::UpdateCursorSprite() {
 		return;
 	}
 
-	int screen_x = cursor_x - camera_x;
-	int screen_y = cursor_y - camera_y;
+	// On a looping map the cursor can be left behind while dragging; use its nearest copy
+	const int screen_x = WrappedOffset(camera_x, cursor_x, map_width, Game_Map::LoopHorizontal());
+	const int screen_y = WrappedOffset(camera_y, cursor_y, map_height, Game_Map::LoopVertical());
 	cursor_sprite->SetX(static_cast<int>(std::lround(screen_x * TILE_SIZE * zoom)));
 	cursor_sprite->SetY(static_cast<int>(std::lround(screen_y * TILE_SIZE * zoom)));
 	cursor_sprite->SetZoomX(std::max(1.0, zoom));
 	cursor_sprite->SetZoomY(std::max(1.0, zoom));
-	// Names keep clear of the cursor
+	// Player names are laid out again (teleport names stay where they are)
 	labels_dirty = true;
 }
 
@@ -1019,10 +1111,94 @@ void MapView::Update() {
 	UpdateMarkers();
 }
 
+void MapView::SetProgress(double fraction) {
+	if (!exit_progress) {
+		return;
+	}
+	if (fraction < 0.0) {
+		exit_progress->SetVisible(false);
+		progress_width = -1;
+		return;
+	}
+	exit_progress->SetVisible(true);
+	const int width = std::clamp(static_cast<int>(fraction * exit_progress_width), 0, exit_progress_width);
+	if (width != progress_width) {
+		progress_width = width;
+		BitmapRef& progress_bitmap = exit_progress->GetBitmap();
+		progress_bitmap->FillRect(Rect(1, 1, exit_progress_width, 1), color_black);
+		if (progress_width > 0) {
+			progress_bitmap->FillRect(Rect(1, 1, progress_width, 1), color_white);
+		}
+		exit_progress->SetDirty(true);
+	}
+}
+
+void MapView::StartPathToCursor() {
+	const int x = Game_Map::RoundX(cursor_x);
+	const int y = Game_Map::RoundY(cursor_y);
+	const std::string result = Multiplayer::SetTeleportPathTile(x, y, false);
+	path_key.clear();
+	std::string message;
+	if (result == "ok") {
+		Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Decision));
+	} else if (result == "waiting") {
+		Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Decision));
+		message = "Unreachable path to X: " + std::to_string(x) + ", Y: " + std::to_string(y)
+			+ " for now; it will appear once reachable.";
+	} else if (result == "blocked") {
+		Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Buzzer));
+		message = "Unreachable path: X: " + std::to_string(x) + ", Y: " + std::to_string(y) + " can't be walked on.";
+	} else {
+		Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Buzzer));
+		message = "Could not set a path to X: " + std::to_string(x) + ", Y: " + std::to_string(y) + ".";
+	}
+	if (!message.empty()) {
+#ifdef __EMSCRIPTEN__
+		EM_ASM({
+			try { window.parent.EasyRPGMultiplayer.showSystemMessage(UTF8ToString($0)); } catch (e) {}
+		}, message.c_str());
+#else
+		Output::Info("{}", message);
+#endif
+	}
+}
+
 void MapView::UpdateInput() {
+	const auto now = std::chrono::steady_clock::now();
 	if (map_sprite) {
-		if (Input::IsTriggered(Input::DECISION)) {
+		UpdatePointer(now);
+		if (closed) {
+			return;
+		}
+		if (Input::IsTriggered(Input::SCROLL_UP)) {
 			SetZoom(zoom * 2.0);
+		} else if (Input::IsTriggered(Input::SCROLL_DOWN)) {
+			SetZoom(zoom / 2.0);
+		}
+
+		// Z: zoom in when a tap is released; held, it shows a path to the tile under the cursor.
+		// (A left click also counts as Z in the game; the pointer has its own handling above.)
+		if (Input::IsPressed(Input::DECISION) && !Input::IsRawKeyPressed(Input::Keys::MOUSE_LEFT)) {
+			if (!decision_held) {
+				decision_held = true;
+				path_started = false;
+				decision_started = now;
+			}
+			if (!path_started && !cancel_held) {
+				const auto held = now - decision_started;
+				SetProgress(std::chrono::duration<double>(held) / path_hold_duration);
+				if (held >= path_hold_duration) {
+					path_started = true;
+					SetProgress(-1.0);
+					StartPathToCursor();
+				}
+			}
+		} else if (decision_held) {
+			decision_held = false;
+			if (!path_started) {
+				SetProgress(-1.0);
+				SetZoom(zoom * 2.0);
+			}
 		}
 
 		const int move_step = zoom < 1.0 ? std::max(1, static_cast<int>(std::lround(1.0 / zoom))) : 1;
@@ -1057,40 +1233,430 @@ void MapView::UpdateInput() {
 		}
 	}
 
+	// X: zoom out when a tap is released; held, it closes the viewer
 	if (!Input::IsPressed(Input::CANCEL)) {
-		cancel_held = false;
-		if (exit_progress) {
-			exit_progress->SetVisible(false);
+		if (cancel_held) {
+			cancel_held = false;
+			SetProgress(-1.0);
+			SetZoom(zoom / 2.0);
 		}
-		progress_width = -1;
 		return;
 	}
-
 	if (!cancel_held) {
 		cancel_held = true;
-		cancel_started = std::chrono::steady_clock::now();
-		if (exit_progress) {
-			exit_progress->SetVisible(true);
-		}
-		SetZoom(zoom / 2.0);
+		cancel_started = now;
 	}
-
-	const auto elapsed = std::chrono::steady_clock::now() - cancel_started;
-	const int width = std::clamp(static_cast<int>(
-		std::chrono::duration<double>(elapsed).count() / exit_hold_duration.count() * exit_progress_width),
-		0, exit_progress_width);
-	if (exit_progress && width != progress_width) {
-		progress_width = width;
-		BitmapRef& progress_bitmap = exit_progress->GetBitmap();
-		progress_bitmap->FillRect(Rect(1, 1, exit_progress_width, 1), color_black);
-		if (progress_width > 0) {
-			progress_bitmap->FillRect(Rect(1, 1, progress_width, 1), color_white);
-		}
-		exit_progress->SetDirty(true);
-	}
-
+	const auto elapsed = now - cancel_started;
+	SetProgress(std::chrono::duration<double>(elapsed) / exit_hold_duration);
 	if (elapsed >= exit_hold_duration) {
 		Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Cancel));
 		closed = true;
+	}
+}
+
+void MapView::UpdateHighlights() {
+	// A teleport name turns white while the cursor is on its pin, or while a path leads to it
+	int path_x = -1;
+	int path_y = -1;
+	const bool has_path = Multiplayer::GetTeleportPathTile(path_x, path_y);
+	const int cx = Game_Map::RoundX(cursor_x);
+	const int cy = Game_Map::RoundY(cursor_y);
+	for (MapMarker& marker : teleport_markers) {
+		if (!marker.label) {
+			continue;
+		}
+		bool highlighted = false;
+		for (int id : marker.event_ids) {
+			const Game_Event* event = Game_Map::GetEvent(id);
+			if (!event) {
+				continue;
+			}
+			const int ex = Game_Map::RoundX(event->GetX());
+			const int ey = Game_Map::RoundY(event->GetY());
+			if ((ex == cx && ey == cy) || (has_path && ex == path_x && ey == path_y)) {
+				highlighted = true;
+				break;
+			}
+		}
+		if (highlighted == marker.highlighted) {
+			continue;
+		}
+		marker.highlighted = highlighted;
+		if (highlighted && !marker.label_white_bitmap) {
+			marker.label_white_bitmap = CreateTagBitmap(marker.label_text, color_white);
+		}
+		const BitmapRef& bitmap = highlighted && marker.label_white_bitmap ? marker.label_white_bitmap : marker.label_bitmap;
+		if (bitmap && marker.label) {
+			marker.label->SetBitmap(bitmap);
+		}
+		// The pin turns white along with its name
+		if (highlighted && !marker.dot_white_bitmap) {
+			marker.dot_white_bitmap = CreateDiamondBitmap(color_white, 9);
+		}
+		const BitmapRef& dot_bitmap = highlighted && marker.dot_white_bitmap ? marker.dot_white_bitmap : marker.dot_bitmap;
+		if (dot_bitmap && marker.dot) {
+			marker.dot->SetBitmap(dot_bitmap);
+		}
+	}
+}
+
+namespace {
+	struct PathSegments {
+		std::vector<std::array<int, 4>> segments;
+	};
+
+	void CollectPathSegment(int from_x, int from_y, int to_x, int to_y, void* context) {
+		static_cast<PathSegments*>(context)->segments.push_back({ from_x, from_y, to_x, to_y });
+	}
+
+	template <typename Plot>
+	void ForEachLinePixel(int x0, int y0, int x1, int y1, Plot&& plot) {
+		const int dx = std::abs(x1 - x0);
+		const int dy = -std::abs(y1 - y0);
+		const int sx = x0 < x1 ? 1 : -1;
+		const int sy = y0 < y1 ? 1 : -1;
+		int error = dx + dy;
+		int x = x0;
+		int y = y0;
+		// Long lines far off screen are cut short (a segment is one tile, so this is rare)
+		for (int guard = 0; guard < 8192; ++guard) {
+			plot(x, y);
+			if (x == x1 && y == y1) {
+				break;
+			}
+			const int e2 = 2 * error;
+			if (e2 >= dy) {
+				error += dy;
+				x += sx;
+			}
+			if (e2 <= dx) {
+				error += dx;
+				y += sy;
+			}
+		}
+	}
+}
+
+void MapView::UpdatePathLine() {
+	// The path the game shows (/path, or holding Z here), drawn on the map like in the game
+	Game_Player* player = Main_Data::game_player.get();
+	int path_x = -1;
+	int path_y = -1;
+	const bool has_path = player && Multiplayer::GetTeleportPathTile(path_x, path_y);
+	std::vector<int> key;
+	if (has_path) {
+		key = { path_x, path_y, Game_Map::RoundX(player->GetX()), Game_Map::RoundY(player->GetY()),
+			camera_x, camera_y, static_cast<int>(zoom * 1024) };
+	}
+	if (key == path_key && (has_path || !path_sprite || !path_sprite->IsVisible())) {
+		return;
+	}
+	path_key = key;
+	PathSegments path;
+	if (!has_path || !Multiplayer::VisitTeleportPath(&CollectPathSegment, &path) || path.segments.empty()) {
+		if (path_sprite) {
+			path_sprite->SetVisible(false);
+		}
+		return;
+	}
+
+	const int width = GetViewportWidth();
+	const int height = GetViewportHeight();
+	if (!path_sprite) {
+		path_sprite = std::make_unique<Sprite>();
+		path_sprite->SetZ(z_path_line);
+	}
+	BitmapRef bitmap = path_sprite->GetBitmap();
+	if (!bitmap || bitmap->GetWidth() != width || bitmap->GetHeight() != height) {
+		bitmap = Bitmap::Create(width, height, true);
+		if (!bitmap) {
+			return;
+		}
+		path_sprite->SetBitmap(bitmap);
+	}
+	bitmap->Clear();
+
+	const bool loop_x = Game_Map::LoopHorizontal();
+	const bool loop_y = Game_Map::LoopVertical();
+	std::vector<std::array<int, 4>> lines;
+	lines.reserve(path.segments.size());
+	for (const auto& segment : path.segments) {
+		int x0 = 0;
+		int y0 = 0;
+		ToScreen(segment[0] * TILE_SIZE + TILE_SIZE / 2.0, segment[1] * TILE_SIZE + TILE_SIZE / 2.0, 1 << 20, x0, y0);
+		// The next tile may be across the edge of a looping map: step to it, don't jump
+		const int x1 = x0 + static_cast<int>(std::lround(WrappedOffset(segment[0], segment[2], map_width, loop_x) * TILE_SIZE * zoom));
+		const int y1 = y0 + static_cast<int>(std::lround(WrappedOffset(segment[1], segment[3], map_height, loop_y) * TILE_SIZE * zoom));
+		if (std::max(x0, x1) < -2 || std::min(x0, x1) > width + 2 || std::max(y0, y1) < -2 || std::min(y0, y1) > height + 2) {
+			continue;
+		}
+		lines.push_back({ x0, y0, x1, y1 });
+	}
+	for (const auto& line : lines) {
+		ForEachLinePixel(line[0], line[1], line[2], line[3], [&](int x, int y) {
+			bitmap->FillRect(Rect(x - 1, y - 1, 3, 3), color_black);
+		});
+	}
+	for (const auto& line : lines) {
+		ForEachLinePixel(line[0], line[1], line[2], line[3], [&](int x, int y) {
+			bitmap->FillRect(Rect(x, y, 1, 1), color_white);
+		});
+	}
+	path_sprite->SetX(0);
+	path_sprite->SetY(0);
+	path_sprite->SetVisible(true);
+}
+
+MapView::~MapView() {
+	BaseUi::SetTwoFingerTapEnabled(true);
+}
+
+void MapView::CreateButtons() {
+	// Only on phones and tablets (a finger is the main pointer); a mouse has the wheel and Z/X
+	bool touch_device = false;
+#ifdef __EMSCRIPTEN__
+	touch_device = EM_ASM_INT({
+		try { return window.matchMedia("(pointer: coarse)").matches ? 1 : 0; } catch (e) { return 0; }
+	}) != 0;
+#endif
+	if (!touch_device) {
+		return;
+	}
+	const int top = button_margin;
+	const int right = GetViewportWidth() - button_margin;
+	// Same look as the page's own touch buttons: see-through dark, rounded, soft border, thin symbol
+	const Color fill(16, 16, 22, 110);
+	const Color border(255, 255, 255, 90);
+	const Color symbol(255, 255, 255, 220);
+	constexpr double radius = 4.5;
+	auto inside_rounded = [](double x, double y, double left, double top, double size, double r) {
+		const double cx = std::clamp(x, left + r, left + size - r);
+		const double cy = std::clamp(y, top + r, top + size - r);
+		return (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r;
+	};
+	for (int i = 0; i < button_count; ++i) {
+		BitmapRef bitmap = Bitmap::Create(button_size, button_size, true);
+		if (!bitmap) {
+			continue;
+		}
+		bitmap->Clear();
+		for (int y = 0; y < button_size; ++y) {
+			for (int x = 0; x < button_size; ++x) {
+				const double px = x + 0.5;
+				const double py = y + 0.5;
+				if (!inside_rounded(px, py, 0.0, 0.0, button_size, radius)) {
+					continue;
+				}
+				const bool inner = inside_rounded(px, py, 1.0, 1.0, button_size - 2.0, radius - 1.0);
+				bitmap->FillRect(Rect(x, y, 1, 1), inner ? fill : border);
+			}
+		}
+		const int mid = button_size / 2;
+		const int arm = 5;
+		bitmap->FillRect(Rect(mid - arm, mid, arm * 2 + 1, 1), symbol);
+		if (i == 0) {
+			bitmap->FillRect(Rect(mid, mid - arm, 1, arm), symbol);
+			bitmap->FillRect(Rect(mid, mid + 1, 1, arm), symbol);
+		}
+		button_rects[i] = Rect(right - (button_count - i) * (button_size + button_gap) + button_gap, top, button_size, button_size);
+		buttons[i] = std::make_unique<Sprite>();
+		buttons[i]->SetBitmap(bitmap);
+		buttons[i]->SetZ(z_instructions);
+		buttons[i]->SetX(button_rects[i].x);
+		buttons[i]->SetY(button_rects[i].y);
+	}
+}
+
+int MapView::ButtonAt(const Point& pos) const {
+	for (int i = 0; i < button_count; ++i) {
+		const Rect& rect = button_rects[i];
+		// A little larger than drawn, easier to hit with a finger
+		if (rect.width > 0 && pos.x >= rect.x - 2 && pos.x < rect.x + rect.width + 2
+				&& pos.y >= rect.y - 2 && pos.y < rect.y + rect.height + 2) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+void MapView::PressButton(int button) {
+	Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Cursor));
+	SetZoom(button == 0 ? zoom * 2.0 : zoom / 2.0);
+}
+
+bool MapView::TileAt(const Point& pos, int& tile_x, int& tile_y) const {
+	const double world_x = camera_x * TILE_SIZE + pos.x / zoom;
+	const double world_y = camera_y * TILE_SIZE + pos.y / zoom;
+	tile_x = static_cast<int>(std::floor(world_x / TILE_SIZE));
+	tile_y = static_cast<int>(std::floor(world_y / TILE_SIZE));
+	// Outside a map that doesn't loop is just the black around it
+	if (!Game_Map::LoopHorizontal() && (tile_x < 0 || tile_x >= map_width)) {
+		return false;
+	}
+	if (!Game_Map::LoopVertical() && (tile_y < 0 || tile_y >= map_height)) {
+		return false;
+	}
+	return true;
+}
+
+void MapView::SelectTile(int tile_x, int tile_y) {
+	if (tile_x == cursor_x && tile_y == cursor_y) {
+		return;
+	}
+	Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Cursor));
+	cursor_x = tile_x;
+	cursor_y = tile_y;
+	if (UpdateCamera()) {
+		RedrawMap();
+	} else {
+		UpdateCursorSprite();
+	}
+}
+
+void MapView::PanBy(int tiles_x, int tiles_y) {
+	// The view moves; the cursor moves along so it stays at the same place on the screen
+	const int view_tiles_x = std::max(1, static_cast<int>(std::ceil(Player::screen_width / (TILE_SIZE * zoom))));
+	const int view_tiles_y = std::max(1, static_cast<int>(std::ceil(Player::screen_height / (TILE_SIZE * zoom))));
+	int new_camera_x = camera_x - tiles_x;
+	int new_camera_y = camera_y - tiles_y;
+	if (!Game_Map::LoopHorizontal()) {
+		new_camera_x = std::clamp(new_camera_x, 0, std::max(0, map_width - view_tiles_x));
+	}
+	if (!Game_Map::LoopVertical()) {
+		new_camera_y = std::clamp(new_camera_y, 0, std::max(0, map_height - view_tiles_y));
+	}
+	const int moved_x = new_camera_x - camera_x;
+	const int moved_y = new_camera_y - camera_y;
+	if (moved_x == 0 && moved_y == 0) {
+		return;
+	}
+	camera_x = new_camera_x;
+	camera_y = new_camera_y;
+	cursor_x += moved_x;
+	cursor_y += moved_y;
+	cursor_x = Game_Map::LoopHorizontal() ? Wrap(cursor_x, map_width) : std::clamp(cursor_x, 0, map_width - 1);
+	cursor_y = Game_Map::LoopVertical() ? Wrap(cursor_y, map_height) : std::clamp(cursor_y, 0, map_height - 1);
+	// No camera follow here: it would push the view back when the cursor is near the edge
+	RedrawMap();
+}
+
+void MapView::UpdatePointer(std::chrono::steady_clock::time_point now) {
+	const Point pos = Input::GetMousePosition();
+	const bool down = Input::IsRawKeyPressed(Input::Keys::MOUSE_LEFT);
+
+	if (BaseUi::ConsumeTwoFingerTap()) {
+		Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Cancel));
+		closed = true;
+		return;
+	}
+
+	// Two fingers: pinch to zoom. Never a tap, a drag or a hold.
+	const float pinch = BaseUi::GetPinchDistance();
+	if (pinch > 0.0f) {
+		if (pinch_base <= 0.0f) {
+			pinch_base = pinch;
+		} else if (pinch >= pinch_base * pinch_step) {
+			SetZoom(zoom * 2.0);
+			pinch_base = pinch;
+		} else if (pinch <= pinch_base / pinch_step) {
+			SetZoom(zoom / 2.0);
+			pinch_base = pinch;
+		}
+		if (pointer_down) {
+			pointer_down = false;
+			pressed_button = -1;
+			SetProgress(-1.0);
+		}
+		pointer_blocked = true;
+		return;
+	}
+	pinch_base = 0.0f;
+	if (pointer_blocked) {
+		if (!down) {
+			pointer_blocked = false;
+		}
+		return;
+	}
+
+	if (Input::IsRawKeyTriggered(Input::Keys::MOUSE_LEFT) && !pointer_down) {
+		if (BaseUi::IsOutsideGameArea(pos)) {
+			return;
+		}
+		pointer_down = true;
+		pointer_dragging = false;
+		pointer_hold_done = false;
+		pointer_start = pos;
+		pointer_last = pos;
+		pointer_started = now;
+		pan_x = 0.0;
+		pan_y = 0.0;
+		pressed_button = ButtonAt(pos);
+		return;
+	}
+	if (!pointer_down) {
+		return;
+	}
+
+	if (down) {
+		if (pressed_button >= 0) {
+			return;
+		}
+		if (!pointer_dragging && (std::abs(pos.x - pointer_start.x) > drag_threshold
+				|| std::abs(pos.y - pointer_start.y) > drag_threshold)) {
+			pointer_dragging = true;
+			SetProgress(-1.0);
+			// Count the whole movement so far, so the map follows the pointer exactly
+			pointer_last = pointer_start;
+		}
+		if (pointer_dragging) {
+			pan_x += pos.x - pointer_last.x;
+			pan_y += pos.y - pointer_last.y;
+			pointer_last = pos;
+			const double tile_pixels = TILE_SIZE * zoom;
+			const int tiles_x = static_cast<int>(pan_x / tile_pixels);
+			const int tiles_y = static_cast<int>(pan_y / tile_pixels);
+			if (tiles_x != 0 || tiles_y != 0) {
+				pan_x -= tiles_x * tile_pixels;
+				pan_y -= tiles_y * tile_pixels;
+				PanBy(tiles_x, tiles_y);
+			}
+			return;
+		}
+		// Held still: a path to that tile, like holding Z (the bar shows after a short moment)
+		if (!pointer_hold_done) {
+			const auto held = now - pointer_started;
+			if (held >= std::chrono::milliseconds(150)) {
+				SetProgress(std::chrono::duration<double>(held) / touch_hold_duration);
+			}
+			if (held >= touch_hold_duration) {
+				pointer_hold_done = true;
+				SetProgress(-1.0);
+				int tile_x = 0;
+				int tile_y = 0;
+				if (TileAt(pointer_start, tile_x, tile_y)) {
+					SelectTile(tile_x, tile_y);
+					StartPathToCursor();
+				}
+			}
+		}
+		return;
+	}
+
+	// Released
+	pointer_down = false;
+	if (pressed_button >= 0) {
+		if (ButtonAt(pos) == pressed_button) {
+			PressButton(pressed_button);
+		}
+		pressed_button = -1;
+		return;
+	}
+	if (!pointer_dragging && !pointer_hold_done) {
+		SetProgress(-1.0);
+		int tile_x = 0;
+		int tile_y = 0;
+		if (TileAt(pointer_start, tile_x, tile_y)) {
+			SelectTile(tile_x, tile_y);
+		}
 	}
 }
