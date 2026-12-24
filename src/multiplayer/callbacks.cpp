@@ -246,6 +246,7 @@ EMSCRIPTEN_BINDINGS(my_module) {
 	emscripten::function("setTeleportLocationName", &setTeleportLocationName);
 	emscripten::function("getTeleportPathTargets", &Multiplayer::GetTeleportPathTargets);
 	emscripten::function("setTeleportPathTarget", &Multiplayer::SetTeleportPathTarget);
+	emscripten::function("setTeleportPathTile", &Multiplayer::SetTeleportPathTile);
 	emscripten::function("startTeleportAutoExplore", &Multiplayer::StartTeleportAutoExplore);
 	emscripten::function("clearTeleportPath", &Multiplayer::ClearTeleportPath);
 	emscripten::function("notifyOwnTyping", &NotifyOwnTyping);

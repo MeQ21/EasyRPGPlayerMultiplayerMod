@@ -1404,6 +1404,85 @@ std::string SetTeleportPathTarget(int event_id, bool auto_walk) {
 	return SetTeleportPathTargetInternal(*target, auto_walk);
 }
 
+namespace {
+struct TileTeleportSearch {
+	int x;
+	int y;
+	const ActiveTeleport* found = nullptr;
+	ActiveTeleport teleport;
+};
+
+void MatchTileTeleport(const ActiveTeleport& teleport, void* context) {
+	auto& search = *static_cast<TileTeleportSearch*>(context);
+	if (!search.found && Game_Map::RoundX(teleport.event_x) == search.x && Game_Map::RoundY(teleport.event_y) == search.y) {
+		search.teleport = teleport;
+		search.found = &search.teleport;
+	}
+}
+
+struct PathSegmentVisit {
+	TeleportPathSegmentCallback callback;
+	void* context;
+};
+} // namespace
+
+std::string SetTeleportPathTile(int x, int y, bool auto_walk) {
+	if (!Scene::Find(Scene::SceneType::Map) || !Main_Data::game_player) {
+		return "unavailable";
+	}
+	if (!Game_Map::IsValid(x, y)) {
+		return "not_found";
+	}
+	// A tile has no event id (-1). A teleport standing on it is walked to like /path <id>,
+	// so doors that need a facing are still entered from the right side.
+	TeleportGroup target;
+	target.label_id = -1;
+	target.event_x = x;
+	target.event_y = y;
+	TileTeleportSearch search{ x, y };
+	GetActiveTeleports(&MatchTileTeleport, &search);
+	if (search.found) {
+		target.target_map_id = search.found->target_map_id;
+		target.facing_mask = search.found->facing_mask;
+	} else if (!IsPassableByPlayer(x, y)) {
+		// A plain tile must be one you can stand on. Things you walk up to (doors, people,
+		// furniture with an event) are fine; a wall or the void around a room is not.
+		bool has_event = false;
+		for (const Game_Event& event : Game_Map::GetEvents()) {
+			if (event.IsActive() && event.GetActivePage() && !event.GetThrough() && event.IsInPosition(x, y)) {
+				has_event = true;
+				break;
+			}
+		}
+		if (!has_event) {
+			return "blocked";
+		}
+	}
+	teleport_auto_explore.enabled = false;
+	return SetTeleportPathTargetInternal(target, auto_walk);
+}
+
+bool GetTeleportPathTile(int& x, int& y) {
+	if (teleport_path.event_id == 0 || Game_Map::GetMapId() != teleport_path.map_id) {
+		return false;
+	}
+	x = Game_Map::RoundX(teleport_path.event_x);
+	y = Game_Map::RoundY(teleport_path.event_y);
+	return true;
+}
+
+bool VisitTeleportPath(TeleportPathSegmentCallback callback, void* context) {
+	Game_Player* player = Main_Data::game_player.get();
+	if (!player || teleport_path.event_id == 0 || Game_Map::GetMapId() != teleport_path.map_id
+			|| GetPathDistance(Game_Map::RoundX(player->GetX()), Game_Map::RoundY(player->GetY())) == kUnreachablePathDistance) {
+		return false;
+	}
+	PathSegmentVisit visit{ callback, context };
+	return VisitTeleportPathSegments(*player, [&visit](int from_x, int from_y, int to_x, int to_y, bool, bool) {
+		visit.callback(from_x, from_y, to_x, to_y, visit.context);
+	});
+}
+
 std::string StartTeleportAutoExplore() {
 	ClearTeleportPath();
 	teleport_auto_explore.enabled = true;
@@ -1467,10 +1546,28 @@ void UpdateTeleportPath() {
 		return;
 	}
 
-	if (!teleport_auto_explore.enabled && Settings::teleportDirections) {
+	if (!teleport_auto_explore.enabled && Settings::teleportDirections && teleport_path.event_id > 0) {
 		const auto label = teleport_labels.find(teleport_path.event_id);
 		if (label == teleport_labels.end() || !label->second.sprite
 			|| !label->second.sprite->IsVisible() || label->second.width <= 0) {
+			ClearTeleportPath();
+			return;
+		}
+	}
+
+	// A path to a tile (/path <x> <y>, or the map view) is done once you are there: standing on
+	// it, or for something you walk up to (a person, furniture), right next to it facing it.
+	if (teleport_path.event_id < 0 && !Main_Data::game_player->IsMoving()) {
+		Game_Player& hero = *Main_Data::game_player;
+		const int hero_x = Game_Map::RoundX(hero.GetX());
+		const int hero_y = Game_Map::RoundY(hero.GetY());
+		const int target_x = Game_Map::RoundX(teleport_path.event_x);
+		const int target_y = Game_Map::RoundY(teleport_path.event_y);
+		const bool on_target = hero_x == target_x && hero_y == target_y;
+		const bool facing_target = Game_Map::RoundX(Game_Map::XwithDirection(hero_x, hero.GetDirection())) == target_x
+			&& Game_Map::RoundY(Game_Map::YwithDirection(hero_y, hero.GetDirection())) == target_y
+			&& !IsPassableByPlayer(target_x, target_y);
+		if (on_target || facing_target) {
 			ClearTeleportPath();
 			return;
 		}
@@ -1602,10 +1699,10 @@ void UpdatePathDebugOverlay() {
 
 		const int columns = Player::screen_width / TILE_SIZE + 2;
 		const int rows = Player::screen_height / TILE_SIZE + 2;
-		const int target_x = teleport_path.event_id > 0
+		const int target_x = teleport_path.event_id != 0
 			? Game_Map::RoundX(teleport_path.event_x)
 			: -1;
-		const int target_y = teleport_path.event_id > 0
+		const int target_y = teleport_path.event_id != 0
 			? Game_Map::RoundY(teleport_path.event_y)
 			: -1;
 		for (int row = -1; row < rows; ++row) {
