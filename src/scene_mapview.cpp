@@ -1084,11 +1084,12 @@ void MapView::UpdateCursorSprite() {
 		return;
 	}
 
-	// On a looping map, draw the copy of the cursor nearest the middle of the screen
-	const int half_view_x = static_cast<int>(std::ceil(Player::screen_width / (TILE_SIZE * zoom))) / 2;
-	const int half_view_y = static_cast<int>(std::ceil(Player::screen_height / (TILE_SIZE * zoom))) / 2;
-	const int screen_x = half_view_x + WrappedOffset(camera_x + half_view_x, cursor_x, map_width, Game_Map::LoopHorizontal());
-	const int screen_y = half_view_y + WrappedOffset(camera_y + half_view_y, cursor_y, map_height, Game_Map::LoopVertical());
+	// The cursor is kept in the camera's coordinates, not wrapped to the map: zoomed out on a
+	// looping map, the map shows several times and the cursor stays on the copy it was put on
+	// (drawing "the copy nearest the middle" made it jump from copy to copy while moving the view).
+	// Only the tile it points at is wrapped (Game_Map::RoundX/RoundY where it is used).
+	const int screen_x = cursor_x - camera_x;
+	const int screen_y = cursor_y - camera_y;
 	// Zoomed out, a tile is smaller than the cursor: keep the cursor centred on its tile
 	const double scale = std::max(1.0, zoom);
 	const double tile_pixels = TILE_SIZE * zoom;
@@ -1540,8 +1541,13 @@ void MapView::PanBy(int tiles_x, int tiles_y) {
 	camera_y = new_camera_y;
 	cursor_x += moved_x;
 	cursor_y += moved_y;
-	cursor_x = Game_Map::LoopHorizontal() ? Wrap(cursor_x, map_width) : std::clamp(cursor_x, 0, map_width - 1);
-	cursor_y = Game_Map::LoopVertical() ? Wrap(cursor_y, map_height) : std::clamp(cursor_y, 0, map_height - 1);
+	// Not wrapped on a looping axis: it stays where it is on the screen (see UpdateCursorSprite)
+	if (!Game_Map::LoopHorizontal()) {
+		cursor_x = std::clamp(cursor_x, 0, map_width - 1);
+	}
+	if (!Game_Map::LoopVertical()) {
+		cursor_y = std::clamp(cursor_y, 0, map_height - 1);
+	}
 	// No camera follow here: it would push the view back when the cursor is near the edge
 	RedrawMap();
 }
