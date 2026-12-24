@@ -153,6 +153,15 @@ private:
 	bool primary_click_deferred = false;
 	Uint64 primary_down_ticks = 0;
 	bool two_finger_gesture = false;
+	/** The first two fingers on the screen, in game pixels, for pinching (BaseUi::GetPinchDistance). */
+	SDL_FingerID pinch_ids[2] = { 0, 0 };
+	bool pinch_down[2] = { false, false };
+	Point pinch_pos[2];
+	/** Distance when the second finger came down, and how far it changed since (a pinch, not a tap). */
+	float pinch_start_distance = 0.0f;
+	float pinch_change = 0.0f;
+	static constexpr float kTwoFingerTapMaxPinch = 12.0f;
+	void UpdatePinch(SDL_Event& evnt, const Point& pos);
 	Uint64 two_finger_start_ticks = 0;
 	/** B is held down until the game has read it once */
 	bool gesture_cancel_down = false;

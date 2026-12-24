@@ -1181,6 +1181,7 @@ void Sdl3Ui::ProcessFingerEvent(SDL_Event& evnt) {
 		SDL_GetWindowSizeInPixels(sdl_window, &win_w, &win_h);
 		const Point pos = WindowToSurface(evnt.tfinger.x * win_w, evnt.tfinger.y * win_h, false);
 		const Uint64 now = SDL_GetTicks();
+		UpdatePinch(evnt, pos);
 		if (evnt.type == SDL_EVENT_FINGER_DOWN) {
 			++fingers_down;
 			if (!primary_finger_down && !IsOutsideGameArea(pos)) {
@@ -1218,9 +1219,14 @@ void Sdl3Ui::ProcessFingerEvent(SDL_Event& evnt) {
 			}
 			if (two_finger_gesture && fingers_down == 0) {
 				two_finger_gesture = false;
-				if (evnt.type == SDL_EVENT_FINGER_UP && now - two_finger_start_ticks <= kTwoFingerTapMax) {
-					keys[Input::Keys::ESCAPE] = true;
-					gesture_cancel_down = true;
+				if (evnt.type == SDL_EVENT_FINGER_UP && now - two_finger_start_ticks <= kTwoFingerTapMax
+						&& pinch_change <= kTwoFingerTapMaxPinch) {
+					if (IsTwoFingerTapEnabled()) {
+						keys[Input::Keys::ESCAPE] = true;
+						gesture_cancel_down = true;
+					} else {
+						AddTwoFingerTap();
+					}
 				}
 			}
 		}
@@ -1265,6 +1271,44 @@ void Sdl3Ui::ProcessFingerEvent(SDL_Event& evnt) {
 	/* unused */
 	(void) evnt;
 #endif
+}
+
+void Sdl3Ui::UpdatePinch(SDL_Event& evnt, const Point& pos) {
+	int slot = -1;
+	for (int i = 0; i < 2; ++i) {
+		if (pinch_down[i] && pinch_ids[i] == evnt.tfinger.fingerID) {
+			slot = i;
+		}
+	}
+	if (evnt.type == SDL_EVENT_FINGER_DOWN) {
+		for (int i = 0; i < 2 && slot < 0; ++i) {
+			if (!pinch_down[i]) {
+				slot = i;
+				pinch_down[i] = true;
+				pinch_ids[i] = evnt.tfinger.fingerID;
+			}
+		}
+	}
+	if (slot >= 0) {
+		if (evnt.type == SDL_EVENT_FINGER_UP || evnt.type == SDL_EVENT_FINGER_CANCELED) {
+			pinch_down[slot] = false;
+		} else {
+			pinch_pos[slot] = pos;
+		}
+	}
+	if (pinch_down[0] && pinch_down[1]) {
+		const float dx = static_cast<float>(pinch_pos[0].x - pinch_pos[1].x);
+		const float dy = static_cast<float>(pinch_pos[0].y - pinch_pos[1].y);
+		const float distance = std::sqrt(dx * dx + dy * dy);
+		if (GetPinchDistance() <= 0.0f) {
+			pinch_start_distance = distance;
+			pinch_change = 0.0f;
+		}
+		pinch_change = std::max(pinch_change, std::abs(distance - pinch_start_distance));
+		SetPinchDistance(distance);
+	} else {
+		SetPinchDistance(0.0f);
+	}
 }
 
 void Sdl3Ui::SetAppIcon() {
@@ -1333,6 +1377,8 @@ void Sdl3Ui::ResetKeys() {
 	primary_click_deferred = false;
 	two_finger_gesture = false;
 	gesture_cancel_down = false;
+	pinch_down[0] = pinch_down[1] = false;
+	SetPinchDistance(0.0f);
 }
 
 #if defined(USE_KEYBOARD) && defined(SUPPORT_KEYBOARD)

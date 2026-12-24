@@ -190,6 +190,22 @@ public:
 	static void SetPointerTouch(bool touch) { pointer_touch = touch; }
 	static inline bool pointer_touch = false;
 
+	/** Distance in game pixels between two fingers on the screen, 0 unless exactly two are down (pinch). */
+	static float GetPinchDistance() { return pinch_distance; }
+	static void SetPinchDistance(float distance) { pinch_distance = distance; }
+	static inline float pinch_distance = 0.0f;
+
+	/**
+	 * Two finger tap presses B. A screen that handles it itself (the map view: back) turns that
+	 * off and reads the taps with ConsumeTwoFingerTap instead. A pinch is never a tap.
+	 */
+	static bool IsTwoFingerTapEnabled() { return two_finger_tap_enabled; }
+	static void SetTwoFingerTapEnabled(bool enabled) { two_finger_tap_enabled = enabled; two_finger_taps = 0; }
+	static void AddTwoFingerTap() { ++two_finger_taps; }
+	static bool ConsumeTwoFingerTap() { const bool tapped = two_finger_taps > 0; two_finger_taps = 0; return tapped; }
+	static inline bool two_finger_tap_enabled = true;
+	static inline int two_finger_taps = 0;
+
 	BitmapRef const& GetDisplaySurface() const;
 	BitmapRef& GetDisplaySurface();
 
