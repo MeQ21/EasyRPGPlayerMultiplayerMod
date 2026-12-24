@@ -19,6 +19,7 @@ namespace {
 	constexpr size_t BATTLE_START_HEADER_BYTES = 4 + 8 + 4 + 4 + 1 + 1 + 1 + 1 + 64 + 1; // 89
 	constexpr size_t BATTLE_ACTION_BYTES = 34;
 	constexpr size_t BATTLE_LEAVE_BYTES = 21;
+	constexpr size_t BATTLE_ATB_HEADER_BYTES = 6; // battleId(4) + enemyCount(1) + allyCount(1)
 
 	enum class TargetType : uint8_t {
 		None = 0,
@@ -51,6 +52,7 @@ namespace {
 	std::map<const Game_Battler*, int32_t> orderAgis;
 	bool localTurnSubmitted = false;
 	bool partyDirty = false;
+	int atbSyncCounter = 0;
 
 	uint16_t ReadUint16LE(const unsigned char* data) {
 		return static_cast<uint16_t>(data[0] | (static_cast<uint16_t>(data[1]) << 8));
@@ -148,6 +150,7 @@ void MultiplayerBattleParty::DeactivateOwner(uint64_t ownerId) {
 			e.active = false;
 			if (e.actor) {
 				e.actor->SetHidden(true);
+				e.actor->SetBattleAlgorithm(nullptr);
 			}
 		}
 	}
@@ -288,6 +291,9 @@ void HandleBattleStartPacket(const unsigned char* data, int byteLength) {
 	const char* bgPtr = reinterpret_cast<const char*>(payload + 24);
 	const std::string background(bgPtr, strnlen(bgPtr, 64));
 	const uint8_t count = payload[88];
+	if (battleId == 0 || troopId <= 0 || !lcf::ReaderUtil::GetElement(lcf::Data::troops, troopId)) {
+		return;
+	}
 	if (payloadLen < static_cast<int>(BATTLE_START_HEADER_BYTES) + count * 8) {
 		return;
 	}
@@ -305,6 +311,38 @@ void HandleBattleStartPacket(const unsigned char* data, int byteLength) {
 	}
 
 	if (active) {
+		if (battleId == currentBattleId) {
+			currentHostId = hostId;
+			const uint64_t ownId = MultiplayerParty::GetOwnPlayerId();
+			bool added = false;
+			for (uint64_t pid : participants) {
+				if (std::find(activeParticipants.begin(), activeParticipants.end(), pid) != activeParticipants.end()) {
+					continue;
+				}
+				activeParticipants.push_back(pid);
+				if (pid != ownId) {
+					auto remote = MultiplayerParty::GetRemoteActorsForPlayer(pid);
+					for (size_t i = 0; i < remote.size(); ++i) {
+						if (remote[i]) {
+							remote[i]->RemoveBattleStates();
+							remote[i]->SetBattleAlgorithm(nullptr);
+							remote[i]->SetAtbGauge(0);
+							remote[i]->SetHidden(false);
+							remote[i]->SetBattleSprite(nullptr);
+							remote[i]->SetWeaponSprite(nullptr);
+							allyParty.AddEntry(pid, static_cast<int>(i), remote[i]);
+							added = true;
+						}
+					}
+				}
+			}
+			if (added) {
+				partyDirty = true;
+				if (IsHost()) {
+					SendAtbSync(true);
+				}
+			}
+		}
 		return;
 	}
 
@@ -323,9 +361,12 @@ void HandleBattleStartPacket(const unsigned char* data, int byteLength) {
 	hasPendingJoin = true;
 }
 
-void HandleBattleActionPacket(uint64_t /*senderId*/, const unsigned char* data, int byteLength) {
+void HandleBattleActionPacket(uint64_t senderId, const unsigned char* data, int byteLength) {
 	constexpr int headerSize = sizeof(IDataPacket);
 	if (!active || byteLength != headerSize + static_cast<int>(BATTLE_ACTION_BYTES)) {
+		return;
+	}
+	if (std::find(activeParticipants.begin(), activeParticipants.end(), senderId) == activeParticipants.end()) {
 		return;
 	}
 	const unsigned char* payload = data + headerSize;
@@ -338,6 +379,13 @@ void HandleBattleActionPacket(uint64_t /*senderId*/, const unsigned char* data, 
 	act.actorOwnerId = ReadUint64LE(payload + 4);
 	act.actorIndex = payload[12];
 	act.isEnemy = payload[13] != 0;
+	if (act.isEnemy) {
+		if (senderId != currentHostId) {
+			return;
+		}
+	} else if (act.actorOwnerId != senderId) {
+		return;
+	}
 	act.actionType = payload[14];
 	act.skillId = ReadInt32LE(payload + 15);
 	act.itemId = ReadInt32LE(payload + 19);
@@ -373,6 +421,93 @@ void HandleBattleLeavePacket(const unsigned char* data, int byteLength) {
 	partyDirty = true;
 }
 
+void HandleBattleAtbPacket(uint64_t senderId, const unsigned char* data, int byteLength) {
+	constexpr int headerSize = sizeof(IDataPacket);
+	if (!active || IsHost() || senderId != currentHostId) {
+		return;
+	}
+	if (byteLength < headerSize + static_cast<int>(BATTLE_ATB_HEADER_BYTES)) {
+		return;
+	}
+	const unsigned char* payload = data + headerSize;
+	const int payloadLen = byteLength - headerSize;
+	const uint32_t battleId = ReadUint32LE(payload);
+	if (battleId != currentBattleId) {
+		return;
+	}
+	const uint8_t enemyCount = payload[4];
+	const uint8_t allyCount = payload[5];
+	if (payloadLen != static_cast<int>(BATTLE_ATB_HEADER_BYTES) + (enemyCount + allyCount) * 4) {
+		return;
+	}
+
+	const int maxAtb = Game_Battler::GetMaxAtbGauge();
+	int offset = static_cast<int>(BATTLE_ATB_HEADER_BYTES);
+	if (Main_Data::game_enemyparty) {
+		const auto& enemies = Main_Data::game_enemyparty->GetEnemies();
+		const int n = std::min<int>(enemyCount, static_cast<int>(enemies.size()));
+		for (int i = 0; i < n; ++i) {
+			Game_Enemy* enemy = enemies[i];
+			const int32_t atb = std::clamp(ReadInt32LE(payload + offset + i * 4), 0, maxAtb);
+			if (enemy && !enemy->GetBattleAlgorithm() && enemy->Exists()) {
+				enemy->SetAtbGauge(atb);
+			}
+		}
+	}
+	offset += enemyCount * 4;
+
+	const int nAllies = std::min<int>(allyCount, allyParty.GetBattlerCount());
+	for (int i = 0; i < nAllies; ++i) {
+		Game_Battler& ally = allyParty[i];
+		const int32_t atb = std::clamp(ReadInt32LE(payload + offset + i * 4), 0, maxAtb);
+		if (!ally.GetBattleAlgorithm() && ally.Exists() && !ally.IsHidden()) {
+			ally.SetAtbGauge(atb);
+		}
+	}
+}
+
+void SendAtbSync(bool force) {
+	if (!active || !IsHost() || currentBattleId == 0) {
+		return;
+	}
+	if (!force && ++atbSyncCounter < 10) {
+		return;
+	}
+	atbSyncCounter = 0;
+
+	const uint8_t enemyCount = Main_Data::game_enemyparty
+		? static_cast<uint8_t>(std::min<size_t>(Main_Data::game_enemyparty->GetEnemies().size(), 255))
+		: 0;
+	const uint8_t allyCount = static_cast<uint8_t>(std::min<int>(allyParty.GetBattlerCount(), 255));
+	const size_t payloadSize = BATTLE_ATB_HEADER_BYTES + (enemyCount + allyCount) * 4;
+
+	std::vector<unsigned char> buf(sizeof(ODataPacket) + payloadSize, 0);
+	ODataPacket header;
+	header.flags = DataPacketFlag::broadcastForGame;
+	header.slot = static_cast<unsigned short>(DataPacketSlot::battleatb);
+	std::memcpy(buf.data(), &header, sizeof(header));
+
+	unsigned char* payload = buf.data() + sizeof(ODataPacket);
+	WriteUint32LE(payload, currentBattleId);
+	payload[4] = enemyCount;
+	payload[5] = allyCount;
+
+	int offset = static_cast<int>(BATTLE_ATB_HEADER_BYTES);
+	if (Main_Data::game_enemyparty) {
+		const auto& enemies = Main_Data::game_enemyparty->GetEnemies();
+		for (uint8_t i = 0; i < enemyCount; ++i) {
+			WriteInt32LE(payload + offset + i * 4, enemies[i] ? enemies[i]->GetAtbGauge() : 0);
+		}
+	}
+	offset += enemyCount * 4;
+	for (uint8_t i = 0; i < allyCount; ++i) {
+		WriteInt32LE(payload + offset + i * 4, allyParty[i].GetAtbGauge());
+	}
+
+	sendMessage(buf.data(), static_cast<unsigned int>(buf.size()));
+	FlushMessages();
+}
+
 bool HasPendingJoin() {
 	return hasPendingJoin;
 }
@@ -385,6 +520,7 @@ PendingJoin TakePendingJoin() {
 void StartSession(uint32_t battleId, uint64_t hostId, const std::vector<uint64_t>& participants) {
 	active = true;
 	awaitingStartAck = false;
+	hasPendingJoin = false;
 	currentBattleId = battleId;
 	currentHostId = hostId;
 	activeParticipants = participants;
@@ -406,6 +542,14 @@ void StartSession(uint32_t battleId, uint64_t hostId, const std::vector<uint64_t
 		} else {
 			auto remote = MultiplayerParty::GetRemoteActorsForPlayer(pid);
 			for (size_t i = 0; i < remote.size(); ++i) {
+				if (remote[i]) {
+					remote[i]->RemoveBattleStates();
+					remote[i]->SetBattleAlgorithm(nullptr);
+					remote[i]->SetAtbGauge(0);
+					remote[i]->SetHidden(false);
+					remote[i]->SetBattleSprite(nullptr);
+					remote[i]->SetWeaponSprite(nullptr);
+				}
 				allyParty.AddEntry(pid, static_cast<int>(i), remote[i]);
 			}
 		}
@@ -421,8 +565,19 @@ void EndSession(bool notifyServer, bool battleEnded) {
 			battleEnded ? ReasonBattleEnded : ReasonFinished
 		);
 	}
+	for (const auto& entry : allyParty.GetEntries()) {
+		if (entry.actor && entry.ownerId != MultiplayerParty::GetOwnPlayerId()) {
+			entry.actor->RemoveBattleStates();
+			entry.actor->SetBattleAlgorithm(nullptr);
+			entry.actor->SetAtbGauge(0);
+			entry.actor->SetHidden(false);
+			entry.actor->SetBattleSprite(nullptr);
+			entry.actor->SetWeaponSprite(nullptr);
+		}
+	}
 	active = false;
 	awaitingStartAck = false;
+	hasPendingJoin = false;
 	currentBattleId = 0;
 	currentHostId = 0;
 	activeParticipants.clear();
@@ -431,6 +586,9 @@ void EndSession(bool notifyServer, bool battleEnded) {
 	rngSeeds.clear();
 	orderAgis.clear();
 	localTurnSubmitted = false;
+	partyDirty = false;
+	atbSyncCounter = 0;
+	MultiplayerParty::PruneNonPartyActors();
 }
 
 MultiplayerBattleParty* GetAllyParty() {

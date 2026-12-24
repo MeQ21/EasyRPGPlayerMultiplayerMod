@@ -4,6 +4,7 @@
 #include <map>
 #include <lcf/reader_util.h>
 #include "connection.h"
+#include "multiplayerbattle.h"
 #include "multiplayercharacter.h"
 #include "packets/datapacket.h"
 #include "../game_actor.h"
@@ -16,6 +17,7 @@ namespace {
 	uint64_t ownPlayerId = 0;
 	uint64_t leaderId = 0;
 	std::vector<uint64_t> memberIds;
+	std::vector<uint64_t> pendingInviteIds;
 
 	// Key: (ownerId, actorIndex) -> RemoteActorEntry
 	std::map<std::pair<uint64_t, int>, MultiplayerParty::RemoteActorEntry> remoteActorsMap;
@@ -138,6 +140,31 @@ const std::vector<uint64_t>& GetMemberIds() {
 	return memberIds;
 }
 
+const std::vector<uint64_t>& GetPendingInviteIds() {
+	return pendingInviteIds;
+}
+
+std::string GetPartyStateJson() {
+	std::string json = "{\"selfId\":\"";
+	json += std::to_string(ownPlayerId);
+	json += "\",\"isInParty\":";
+	json += IsInParty() ? "true" : "false";
+	json += ",\"leaderId\":\"";
+	json += std::to_string(leaderId);
+	json += "\",\"members\":[";
+	for (size_t i = 0; i < memberIds.size(); ++i) {
+		if (i > 0) json += ",";
+		json += "\"" + std::to_string(memberIds[i]) + "\"";
+	}
+	json += "],\"invites\":[";
+	for (size_t i = 0; i < pendingInviteIds.size(); ++i) {
+		if (i > 0) json += ",";
+		json += "\"" + std::to_string(pendingInviteIds[i]) + "\"";
+	}
+	json += "]}";
+	return json;
+}
+
 bool IsPartyMember(uint64_t playerId) {
 	return std::find(memberIds.begin(), memberIds.end(), playerId) != memberIds.end();
 }
@@ -174,13 +201,21 @@ void HandlePartySyncPacket(const unsigned char* data, int byteLength) {
 		memberIds.push_back(ReadUint64LE(payload + 9 + i * 8));
 	}
 
-	// Prune remote actors for players no longer in the party
-	for (auto it = remoteActorsMap.begin(); it != remoteActorsMap.end();) {
-		if (!IsPartyMember(it->first.first) || it->first.first == ownPlayerId) {
-			it = remoteActorsMap.erase(it);
-		} else {
-			++it;
+	pendingInviteIds.clear();
+	const int inviteOffset = 9 + count * 8;
+	if (payloadLen > inviteOffset) {
+		const uint8_t inviteCount = payload[inviteOffset];
+		if (payloadLen >= inviteOffset + 1 + inviteCount * 8) {
+			pendingInviteIds.reserve(inviteCount);
+			for (uint8_t i = 0; i < inviteCount; ++i) {
+				pendingInviteIds.push_back(ReadUint64LE(payload + inviteOffset + 1 + i * 8));
+			}
 		}
+	}
+
+	// Prune remote actors for players no longer in the party (defer if battle is active)
+	if (!MultiplayerBattle::IsActive()) {
+		PruneNonPartyActors();
 	}
 
 	if (IsInParty()) {
@@ -190,6 +225,9 @@ void HandlePartySyncPacket(const unsigned char* data, int byteLength) {
 
 void HandleActorInfoPacket(uint64_t ownerId, int actorIndex, const IActorInfoPacket& packet) {
 	if (ownerId == 0 || ownerId == ownPlayerId || actorIndex < 0 || actorIndex >= ACTOR_SLOTS) {
+		return;
+	}
+	if (!IsPartyMember(ownerId)) {
 		return;
 	}
 	if (packet.actorId <= 0 || !lcf::ReaderUtil::GetElement(lcf::Data::actors, packet.actorId)) {
@@ -224,7 +262,10 @@ void HandlePartyItemUsePacket(uint64_t senderId, const unsigned char* data, int 
 	const int32_t itemId = ReadInt32LE(payload + 9);
 	const bool entireParty = payload[13] != 0;
 
-	if (targetOwnerId != ownPlayerId) {
+	if (targetOwnerId != ownPlayerId || itemId <= 0) {
+		return;
+	}
+	if (!lcf::ReaderUtil::GetElement(lcf::Data::items, itemId)) {
 		return;
 	}
 
@@ -243,6 +284,7 @@ void HandlePartyItemUsePacket(uint64_t senderId, const unsigned char* data, int 
 	if (applied) {
 		PlayItemUseSound(itemId);
 		SendLocalPartyActors(true);
+		FlushMessages();
 	}
 }
 
@@ -283,6 +325,7 @@ void SendPartyItemUse(uint64_t targetOwnerId, int actorIndex, int itemId, bool e
 	payload[13] = entireParty ? 1 : 0;
 
 	sendMessage(buf, sizeof(buf));
+	FlushMessages();
 }
 
 std::vector<Game_Actor*> GetRemotePartyActors() {
@@ -354,10 +397,21 @@ void Update() {
 	}
 }
 
+void PruneNonPartyActors() {
+	for (auto it = remoteActorsMap.begin(); it != remoteActorsMap.end();) {
+		if (!IsPartyMember(it->first.first) || it->first.first == ownPlayerId) {
+			it = remoteActorsMap.erase(it);
+		} else {
+			++it;
+		}
+	}
+}
+
 void Reset() {
 	ownPlayerId = 0;
 	leaderId = 0;
 	memberIds.clear();
+	pendingInviteIds.clear();
 	remoteActorsMap.clear();
 	lastSentActorPackets.clear();
 	syncFrameCounter = 0;

@@ -456,6 +456,9 @@ void HandleDataPacket(unsigned char* packetData, int byteLength)
 	break;
 	case DataPacketSlot::partysync:
 	{
+		if (packetHeader.ownerId != 0) {
+			return;
+		}
 		MultiplayerParty::HandlePartySyncPacket(packetData, byteLength);
 	}
 	break;
@@ -476,7 +479,15 @@ void HandleDataPacket(unsigned char* packetData, int byteLength)
 	break;
 	case DataPacketSlot::battleleave:
 	{
+		if (packetHeader.ownerId != 0) {
+			return;
+		}
 		MultiplayerBattle::HandleBattleLeavePacket(packetData, byteLength);
+	}
+	break;
+	case DataPacketSlot::battleatb:
+	{
+		MultiplayerBattle::HandleBattleAtbPacket(packetHeader.ownerId, packetData, byteLength);
 	}
 	break;
 	default:

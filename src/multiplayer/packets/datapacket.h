@@ -84,6 +84,7 @@ struct DataPacketSlot
 		mpbattlestart,
 		battleaction,
 		battleleave,
+		battleatb,
 		lastSlot //
 	};
 };

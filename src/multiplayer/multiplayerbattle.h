@@ -72,6 +72,8 @@ namespace MultiplayerBattle {
 	void HandleBattleStartPacket(const unsigned char* data, int byteLength);
 	void HandleBattleActionPacket(uint64_t senderId, const unsigned char* data, int byteLength);
 	void HandleBattleLeavePacket(const unsigned char* data, int byteLength);
+	void HandleBattleAtbPacket(uint64_t senderId, const unsigned char* data, int byteLength);
+	void SendAtbSync(bool force = false);
 
 	bool HasPendingJoin();
 	PendingJoin TakePendingJoin();

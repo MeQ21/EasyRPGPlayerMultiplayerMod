@@ -74,7 +74,7 @@ Scene_Battle::Scene_Battle(const BattleArgs& args)
 }
 
 Scene_Battle::~Scene_Battle() {
-	if (MultiplayerBattle::IsActive()) {
+	if (MultiplayerBattle::IsActive() || MultiplayerBattle::IsAwaitingStartAck()) {
 		MultiplayerBattle::EndSession(true, false);
 		MultiplayerParty::SendLocalPartyActors(true);
 	}
@@ -373,7 +373,12 @@ Game_Enemy* Scene_Battle::EnemySelected() {
 }
 
 Game_Actor* Scene_Battle::AllySelected() {
-	Game_Actor& target = static_cast<Game_Actor&>((*Game_Battle::GetAllyParty())[status_window->GetIndex()]);
+	Game_Party_Base* allyParty = Game_Battle::GetAllyParty();
+	const int idx = status_window->GetIndex();
+	if (!active_actor || !allyParty || idx < 0 || idx >= allyParty->GetBattlerCount()) {
+		return nullptr;
+	}
+	Game_Actor& target = static_cast<Game_Actor&>((*allyParty)[idx]);
 
 	if (previous_state == State_SelectSkill) {
 		active_actor->SetBattleAlgorithm(std::make_shared<Game_BattleAlgorithm::Skill>(active_actor, &target, *skill_window->GetSkill()));
@@ -585,6 +590,15 @@ void Scene_Battle::ActionSelectedCallback(Game_Battler* for_battler) {
 
 	auto single_target = for_battler->GetBattleAlgorithm()->GetOriginalSingleTarget();
 	auto group_targets = for_battler->GetBattleAlgorithm()->GetOriginalPartyTarget();
+	int target_kind = 0;
+	if (single_target) {
+		target_kind = (single_target->GetType() != Game_Battler::Type_Enemy ? 1 : 3);
+	} else if (group_targets) {
+		Game_Battler* group_sample = group_targets->GetRandomActiveBattler();
+		if (group_sample) {
+			target_kind = (group_sample->GetType() != Game_Battler::Type_Enemy ? 2 : 4);
+		}
+	}
 	// Target: 0 None, 1 Single Enemy, 2 All Enemies, 3 Single Ally, 4 All Allies
 	Game_Battle::ManiacBattleHook(
 		Game_Interpreter_Battle::ManiacBattleHookType::Targetting,
@@ -592,9 +606,7 @@ void Scene_Battle::ActionSelectedCallback(Game_Battler* for_battler) {
 		for_battler->GetPartyIndex(),
 		for_battler->GetBattleAlgorithm()->GetActionType(),
 		for_battler->GetBattleAlgorithm()->GetActionId(),
-		single_target
-			? (single_target->GetType() != Game_Battler::Type_Enemy ? 1 : 3)
-			: (group_targets->GetRandomActiveBattler()->GetType() != Game_Battler::Type_Enemy ? 2 : 4),
+		target_kind,
 		single_target ? single_target->GetPartyIndex() : 0
 	);
 
@@ -623,6 +635,12 @@ void Scene_Battle::SelectionFlash(Game_Battler* battler) {
 
 void Scene_Battle::EndBattle(BattleResult result) {
 	assert(Scene::instance.get() == this && "EndBattle called multiple times!");
+
+	if (MultiplayerBattle::IsActive()) {
+		const bool wholeBattleEnded = (result == BattleResult::Victory || result == BattleResult::Defeat);
+		MultiplayerBattle::EndSession(true, wholeBattleEnded);
+		MultiplayerParty::SendLocalPartyActors(true);
+	}
 
 	Main_Data::game_party->IncBattleCount();
 	switch (result) {

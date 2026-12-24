@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 #include "packets/actorinfopacket.h"
 
@@ -19,6 +20,8 @@ namespace MultiplayerParty {
 	bool IsInParty();
 	uint64_t GetLeaderId();
 	const std::vector<uint64_t>& GetMemberIds();
+	const std::vector<uint64_t>& GetPendingInviteIds();
+	std::string GetPartyStateJson();
 	bool IsPartyMember(uint64_t playerId);
 	bool HasPartyMembersOnCurrentMap();
 
@@ -36,5 +39,6 @@ namespace MultiplayerParty {
 	std::vector<Game_Actor*> GetRemoteActorsForPlayer(uint64_t ownerId);
 
 	void Update();
+	void PruneNonPartyActors();
 	void Reset();
 }

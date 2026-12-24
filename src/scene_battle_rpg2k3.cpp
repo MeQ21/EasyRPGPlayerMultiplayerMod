@@ -97,7 +97,7 @@ void Scene_Battle_Rpg2k3::InitBattleCondition(lcf::rpg::System::BattleCondition 
 
 	if (condition == lcf::rpg::System::BattleCondition_surround
 			&& (lcf::Data::battlecommands.placement == lcf::rpg::BattleCommands::Placement_manual
-				|| Main_Data::game_party->GetVisibleBattlerCount() <= 1))
+				|| Game_Battle::GetAllyParty()->GetVisibleBattlerCount() <= 1))
 	{
 		condition = lcf::rpg::System::BattleCondition_initiative;
 	}
@@ -212,6 +212,9 @@ void Scene_Battle_Rpg2k3::InitAtbGauges() {
 	for (auto& actor: actors) {
 		InitAtbGauge(*actor, Game_Battler::GetMaxAtbGauge(), 0);
 	}
+	if (MultiplayerBattle::IsActive() && MultiplayerBattle::IsHost()) {
+		MultiplayerBattle::SendAtbSync(true);
+	}
 }
 
 template <typename O, typename M, typename C>
@@ -253,7 +256,9 @@ void Scene_Battle_Rpg2k3::UpdateEnemiesDirection() {
 }
 
 void Scene_Battle_Rpg2k3::UpdateActorsDirection() {
-	const auto& actors = Main_Data::game_party->GetActors();
+	const auto actors = MultiplayerBattle::IsActive()
+		? MultiplayerBattle::GetAllyParty()->GetActors()
+		: Main_Data::game_party->GetActors();
 	const auto& enemies = Main_Data::game_enemyparty->GetEnemies();
 
 	for (int idx = 0; idx < static_cast<int>(actors.size()); ++idx) {
@@ -934,6 +939,9 @@ bool Scene_Battle_Rpg2k3::UpdateAtb() {
 	if (IsAtbAccumulating()) {
 		// FIXME: If one monster can act now, he gets his battle algo set, and we abort updating atb for other monsters
 		Game_Battle::UpdateAtbGauges();
+		if (MultiplayerBattle::IsActive() && MultiplayerBattle::IsHost()) {
+			MultiplayerBattle::SendAtbSync(false);
+		}
 	}
 
 	CreateEnemyActions();
@@ -997,7 +1005,13 @@ void Scene_Battle_Rpg2k3::vUpdate() {
 		if (MultiplayerBattle::ConsumePartyDirty()) {
 			CreateActorSprites();
 			InitActors();
+			if (state == State_Start) {
+				InitAtbGauges();
+			}
 			ResetAllBattlerZ();
+			if (active_actor && active_actor->IsHidden()) {
+				active_actor = nullptr;
+			}
 			if (status_window) {
 				status_window->Refresh();
 			}
@@ -1497,7 +1511,10 @@ Scene_Battle_Rpg2k3::SceneActionReturn Scene_Battle_Rpg2k3::ProcessSceneActionAu
 }
 
 Scene_Battle_Rpg2k3::SceneActionReturn Scene_Battle_Rpg2k3::ProcessSceneActionCommand() {
-	assert(active_actor != nullptr);
+	if (!active_actor || active_actor->IsHidden()) {
+		SetState(State_SelectActor);
+		return SceneActionReturn::eWaitTillNextFrame;
+	}
 	enum SubState {
 		eBegin,
 		eWaitInput,
@@ -1583,7 +1600,10 @@ Scene_Battle_Rpg2k3::SceneActionReturn Scene_Battle_Rpg2k3::ProcessSceneActionCo
 }
 
 Scene_Battle_Rpg2k3::SceneActionReturn Scene_Battle_Rpg2k3::ProcessSceneActionItem() {
-	assert(active_actor != nullptr);
+	if (!active_actor || active_actor->IsHidden()) {
+		SetState(State_SelectActor);
+		return SceneActionReturn::eWaitTillNextFrame;
+	}
 	enum SubState {
 		eBegin,
 		eWaitInput,
@@ -1622,7 +1642,10 @@ Scene_Battle_Rpg2k3::SceneActionReturn Scene_Battle_Rpg2k3::ProcessSceneActionIt
 }
 
 Scene_Battle_Rpg2k3::SceneActionReturn Scene_Battle_Rpg2k3::ProcessSceneActionSkill() {
-	assert(active_actor != nullptr);
+	if (!active_actor || active_actor->IsHidden()) {
+		SetState(State_SelectActor);
+		return SceneActionReturn::eWaitTillNextFrame;
+	}
 	enum SubState {
 		eBegin,
 		eWaitInput,
@@ -1671,7 +1694,10 @@ Scene_Battle_Rpg2k3::SceneActionReturn Scene_Battle_Rpg2k3::ProcessSceneActionSk
 }
 
 Scene_Battle_Rpg2k3::SceneActionReturn Scene_Battle_Rpg2k3::ProcessSceneActionEnemyTarget() {
-	assert(active_actor != nullptr);
+	if (!active_actor || active_actor->IsHidden()) {
+		SetState(State_SelectActor);
+		return SceneActionReturn::eWaitTillNextFrame;
+	}
 	enum SubState {
 		eBegin,
 		eWaitInput,
@@ -1725,7 +1751,10 @@ Scene_Battle_Rpg2k3::SceneActionReturn Scene_Battle_Rpg2k3::ProcessSceneActionEn
 }
 
 Scene_Battle_Rpg2k3::SceneActionReturn Scene_Battle_Rpg2k3::ProcessSceneActionAllyTarget() {
-	assert(active_actor != nullptr);
+	if (!active_actor || active_actor->IsHidden()) {
+		SetState(State_SelectActor);
+		return SceneActionReturn::eWaitTillNextFrame;
+	}
 	enum SubState {
 		eBegin,
 		eWaitInput,
@@ -1761,7 +1790,11 @@ Scene_Battle_Rpg2k3::SceneActionReturn Scene_Battle_Rpg2k3::ProcessSceneActionAl
 		}
 		if (Input::IsTriggered(Input::CANCEL)) {
 			Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Cancel));
-			status_window->SetIndex(Main_Data::game_party->GetActorPositionInParty(active_actor->GetId()));
+			if (auto* mpParty = MultiplayerBattle::GetAllyParty()) {
+				status_window->SetIndex(mpParty->FindActorIndex(active_actor));
+			} else {
+				status_window->SetIndex(Main_Data::game_party->GetActorPositionInParty(active_actor->GetId()));
+			}
 			SetState(previous_state);
 			return SceneActionReturn::eWaitTillNextFrame;
 		}
@@ -1791,11 +1824,21 @@ Scene_Battle_Rpg2k3::SceneActionReturn Scene_Battle_Rpg2k3::ProcessSceneActionBa
 		}
 
 		auto* battler = battle_actions.front();
+		if (!battler || battler->IsHidden() || !battler->GetBattleAlgorithm()) {
+			RemoveCurrentAction();
+			SetSceneActionSubState(ePost);
+			return SceneActionReturn::eContinueThisFrame;
+		}
 		// If we will start a new battle action, first check for state changes
 		// such as death, paralyze, confuse, etc..
 		PrepareBattleAction(battler);
 
 		pending_battle_action = battler->GetBattleAlgorithm();
+		if (!pending_battle_action) {
+			RemoveCurrentAction();
+			SetSceneActionSubState(ePost);
+			return SceneActionReturn::eContinueThisFrame;
+		}
 		SetBattleActionState(BattleActionState_Begin);
 
 		NextTurn(battler);
@@ -1807,6 +1850,11 @@ Scene_Battle_Rpg2k3::SceneActionReturn Scene_Battle_Rpg2k3::ProcessSceneActionBa
 	}
 
 	if (scene_action_substate == eBattleAction) {
+		if (!pending_battle_action) {
+			RemoveCurrentAction();
+			SetSceneActionSubState(ePost);
+			return SceneActionReturn::eContinueThisFrame;
+		}
 		auto rc = ProcessBattleAction(pending_battle_action.get());
 		// If interpreter or something else changed the battle state, cleanup before we abort.
 		if (state != State_Battle) {

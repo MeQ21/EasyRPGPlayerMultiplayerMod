@@ -279,12 +279,15 @@ void Window_BattleStatus::Update() {
 	item_max = std::min(item_max, 4);
 
 	if (item_max != old_item_max) {
+		if (index >= item_max) {
+			index = item_max > 0 ? (item_max - 1) : -1;
+		}
 		Refresh();
 	} else if (Feature::HasRpg2k3BattleSystem()) {
 		RefreshGauge();
 	}
 
-	if (active && index >= 0) {
+	if (active && index >= 0 && item_max > 0) {
 		if (Input::IsRepeated(Input::DOWN) || Input::IsRepeated(Input::RIGHT) || Input::IsTriggered(Input::SCROLL_DOWN)) {
 			Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Cursor));
 			for (int i = 1; i < item_max; i++) {

@@ -199,8 +199,10 @@ void Scene_Battle_Rpg2k::vUpdate() {
 	ConnectionUpdate();
 
 	if (MultiplayerBattle::IsActive()) {
-		if (MultiplayerBattle::ConsumePartyDirty() && status_window) {
-			status_window->Refresh();
+		if (MultiplayerBattle::ConsumePartyDirty()) {
+			if (status_window) {
+				status_window->Refresh();
+			}
 		}
 		for (const auto& act : MultiplayerBattle::TakeRemoteActions()) {
 			Game_Battler* source = nullptr;

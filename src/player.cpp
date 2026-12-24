@@ -58,6 +58,7 @@
 #include "game_targets.h"
 #include "game_windows.h"
 #include "graphics.h"
+#include "multiplayer/connection.h"
 #include <lcf/inireader.h>
 #include "input.h"
 #include <lcf/ldb/reader.h>
@@ -371,6 +372,7 @@ void Player::Update(bool update_scene) {
 
 	Audio().Update();
 	Input::Update();
+	ConnectionUpdate();
 
 	// Game events can query full screen status and change their behavior, so this needs to
 	// be a game key and not a system key.
