@@ -1084,13 +1084,19 @@ void MapView::UpdateCursorSprite() {
 		return;
 	}
 
-	// On a looping map the cursor can be left behind while dragging; use its nearest copy
-	const int screen_x = WrappedOffset(camera_x, cursor_x, map_width, Game_Map::LoopHorizontal());
-	const int screen_y = WrappedOffset(camera_y, cursor_y, map_height, Game_Map::LoopVertical());
-	cursor_sprite->SetX(static_cast<int>(std::lround(screen_x * TILE_SIZE * zoom)));
-	cursor_sprite->SetY(static_cast<int>(std::lround(screen_y * TILE_SIZE * zoom)));
-	cursor_sprite->SetZoomX(std::max(1.0, zoom));
-	cursor_sprite->SetZoomY(std::max(1.0, zoom));
+	// On a looping map, draw the copy of the cursor nearest the middle of the screen
+	const int half_view_x = static_cast<int>(std::ceil(Player::screen_width / (TILE_SIZE * zoom))) / 2;
+	const int half_view_y = static_cast<int>(std::ceil(Player::screen_height / (TILE_SIZE * zoom))) / 2;
+	const int screen_x = half_view_x + WrappedOffset(camera_x + half_view_x, cursor_x, map_width, Game_Map::LoopHorizontal());
+	const int screen_y = half_view_y + WrappedOffset(camera_y + half_view_y, cursor_y, map_height, Game_Map::LoopVertical());
+	// Zoomed out, a tile is smaller than the cursor: keep the cursor centred on its tile
+	const double scale = std::max(1.0, zoom);
+	const double tile_pixels = TILE_SIZE * zoom;
+	const double offset = (tile_pixels - TILE_SIZE * scale) / 2.0;
+	cursor_sprite->SetX(static_cast<int>(std::lround(screen_x * tile_pixels + offset)));
+	cursor_sprite->SetY(static_cast<int>(std::lround(screen_y * tile_pixels + offset)));
+	cursor_sprite->SetZoomX(scale);
+	cursor_sprite->SetZoomY(scale);
 	// Player names are laid out again (teleport names stay where they are)
 	labels_dirty = true;
 }
