@@ -29,6 +29,8 @@
 #include "game_message.h"
 #include "game_system.h"
 #include "game_party.h"
+#include "multiplayer/multiplayerparty.h"
+#include "multiplayer/multiplayerbattle.h"
 #include "game_enemy.h"
 #include "game_enemyparty.h"
 #include "game_battle.h"
@@ -72,6 +74,10 @@ Scene_Battle::Scene_Battle(const BattleArgs& args)
 }
 
 Scene_Battle::~Scene_Battle() {
+	if (MultiplayerBattle::IsActive()) {
+		MultiplayerBattle::EndSession(true, false);
+		MultiplayerParty::SendLocalPartyActors(true);
+	}
 	Game_Battle::Quit();
 }
 
@@ -251,7 +257,7 @@ void Scene_Battle::UpdateScreen() {
 void Scene_Battle::UpdateBattlers() {
 	std::vector<Game_Battler*> battlers;
 	Main_Data::game_enemyparty->GetBattlers(battlers);
-	Main_Data::game_party->GetBattlers(battlers);
+	Game_Battle::GetAllyParty()->GetBattlers(battlers);
 	for (auto* b : battlers) {
 		b->UpdateBattle();
 	}
@@ -367,7 +373,7 @@ Game_Enemy* Scene_Battle::EnemySelected() {
 }
 
 Game_Actor* Scene_Battle::AllySelected() {
-	Game_Actor& target = (*Main_Data::game_party)[status_window->GetIndex()];
+	Game_Actor& target = static_cast<Game_Actor&>((*Game_Battle::GetAllyParty())[status_window->GetIndex()]);
 
 	if (previous_state == State_SelectSkill) {
 		active_actor->SetBattleAlgorithm(std::make_shared<Game_BattleAlgorithm::Skill>(active_actor, &target, *skill_window->GetSkill()));
@@ -450,7 +456,7 @@ void Scene_Battle::ItemSelected() {
 		}
 		case lcf::rpg::Item::Type_medicine:
 			if (item->entire_party) {
-				active_actor->SetBattleAlgorithm(std::make_shared<Game_BattleAlgorithm::Item>(active_actor, Main_Data::game_party.get(), *item_window->GetItem()));
+				active_actor->SetBattleAlgorithm(std::make_shared<Game_BattleAlgorithm::Item>(active_actor, Game_Battle::GetAllyParty(), *item_window->GetItem()));
 				ActionSelectedCallback(active_actor);
 			} else {
 				SetState(State_SelectAllyTarget);
@@ -510,7 +516,7 @@ void Scene_Battle::AssignSkill(const lcf::rpg::Skill* skill, const lcf::rpg::Ite
 			break;
 		case lcf::rpg::Skill::Scope_party:
 			active_actor->SetBattleAlgorithm(std::make_shared<Game_BattleAlgorithm::Skill>(
-					active_actor, Main_Data::game_party.get(), *skill, item));
+					active_actor, Game_Battle::GetAllyParty(), *skill, item));
 			ActionSelectedCallback(active_actor);
 			break;
 	}
@@ -518,6 +524,13 @@ void Scene_Battle::AssignSkill(const lcf::rpg::Skill* skill, const lcf::rpg::Ite
 
 std::shared_ptr<Scene_Battle> Scene_Battle::Create(const BattleArgs& args)
 {
+	if (!MultiplayerBattle::IsJoiningFromNetwork() &&
+		!MultiplayerBattle::IsActive() &&
+		MultiplayerParty::IsInParty() &&
+		MultiplayerParty::HasPartyMembersOnCurrentMap()) {
+		MultiplayerBattle::InitiateBattle(args);
+	}
+
 	if (Feature::HasRpg2kBattleSystem()) {
 		return std::make_shared<Scene_Battle_Rpg2k>(args);
 	}

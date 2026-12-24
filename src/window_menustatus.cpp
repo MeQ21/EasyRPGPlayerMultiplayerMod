@@ -24,7 +24,7 @@
 #include "feature.h"
 
 //Multiplayer
-#include "multiplayer/multiplayercharacter.h"
+#include "multiplayer/multiplayerparty.h"
 
 Window_MenuStatus::Window_MenuStatus(int ix, int iy, int iwidth, int iheight) :
 	Window_Selectable(ix, iy, iwidth, iheight) {
@@ -41,14 +41,21 @@ Window_MenuStatus::Window_MenuStatus(int ix, int iy, int iwidth, int iheight) :
 }
 
 void Window_MenuStatus::Refresh() {
-	contents->Clear();
+	std::vector<Game_Actor*> actors = MultiplayerParty::GetCombinedPartyActors();
+	item_max = static_cast<int>(actors.size());
 
-	item_max = Main_Data::game_party->GetActors().size();
+	const int content_width = Player::IsRPG2k3() ? (width - 12) : (width - 16);
+	const int min_height = height - 16;
+	const int needed_height = item_max > 0 ? (item_max * 58 - 10) : 0;
+	const int content_height = std::max(min_height, needed_height);
+	if (!contents || contents->GetWidth() != content_width || contents->GetHeight() != content_height) {
+		SetContents(Bitmap::Create(content_width, content_height));
+	}
+	contents->Clear();
 
 	int y = 0;
 	for (int i = 0; i < item_max; ++i) {
-		// The party always contains valid battlers
-		const Game_Actor& actor = *(Main_Data::game_party->GetActors()[i]);
+		const Game_Actor& actor = *actors[i];
 
 		int face_x = 0;
 		if (Player::IsRPG2k3()) {
@@ -71,35 +78,6 @@ void Window_MenuStatus::Refresh() {
 
 		y += 10;
 	}
-
-	//Multiplayer menu actors
-	//This will draw players in your multiplayer party and theirs party characters
-	#ifdef MULTIPLAYER_PARTIES
-	for (int i = 0; i < MultiplayerCharacter::GetAllParties().size(); ++i) {
-		const Game_Actor& actor = *(MultiplayerCharacter::GetAllParties()[i]);//*(Main_Data::game_party->GetActors()[i]);
-		
-		int face_x = 0;
-		if (Player::IsRPG2k3()) {
-			if (!Feature::HasRow()) {
-				face_x = 4;
-			} else {
-				face_x = actor.GetBattleRow() == Game_Actor::RowType::RowType_back ? 8 : 0;
-			}
-		}
-		DrawActorFace(actor, face_x, (item_max+i)*48 + y);
-
-		DrawActorName(actor, 48 + 8 + text_offset, (item_max+i)*48 + 2 + y);
-		DrawActorTitle(actor, 48 + 8 + 88 + text_offset, (item_max+i)*48 + 2 + y);
-		DrawActorLevel(actor, 48 + 8 + text_offset, (item_max+i)*48 + 2 + 16 + y);
-		DrawActorState(actor, 48 + 8 + 42 + text_offset, (item_max+i)*48 + 2 + 16 + y);
-		DrawActorExp(actor, 48 + 8 + text_offset, (item_max+i)*48 + 2 + 16 + 16 + y);
-		int digits = (actor.MaxHpValue() >= 1000 || actor.MaxSpValue() >= 1000) ? 4 : 3;
-		DrawActorHp(actor, 48 + 8 + 106 + text_offset - (digits == 3 ? 0 : 12), (item_max+i) * 48 + 2 + 16 + y, digits);
-		DrawActorSp(actor, 48 + 8 + 106 + text_offset - (digits == 3 ? 0 : 12), (item_max+i) * 48 + 2 + 16 + 16 + y, digits);
-
-		y += 10;
-	}
-	#endif
 }
 
 void Window_MenuStatus::UpdateCursorRect()
@@ -112,5 +90,10 @@ void Window_MenuStatus::UpdateCursorRect()
 }
 
 Game_Actor* Window_MenuStatus::GetActor() const {
-	return &(*Main_Data::game_party)[GetIndex()];
+	auto actors = MultiplayerParty::GetCombinedPartyActors();
+	const int idx = GetIndex();
+	if (idx < 0 || idx >= static_cast<int>(actors.size())) {
+		return nullptr;
+	}
+	return actors[idx];
 }

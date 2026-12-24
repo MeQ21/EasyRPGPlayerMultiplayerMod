@@ -14,6 +14,7 @@
 #include "datapacketshandler.h"
 #include "init.h"
 #include "multiplayerstate.h"
+#include "multiplayerparty.h"
 #include "credentials.h"
 #include "chat_integrated.h"
 #ifdef __EMSCRIPTEN__
@@ -424,6 +425,13 @@ void ConnectionUpdate()
 	}
 	#endif
 	UpdatePendingDataPackets();
+	MultiplayerParty::Update();
+}
+
+void FlushMessages()
+{
+	batchingFrameCounter = 0;
+	FlushPendingDataPackets();
 }
 
 void sendMessage(unsigned char* data, unsigned int byteLength) 
@@ -526,7 +534,9 @@ void onMessage(unsigned char* data, unsigned int byteLength)
 	
 	case IPacketType::id: 
 	{
-		//Multiplayer to-do: save id if it ever going to be needed.
+		if (byteLength >= 9) {
+			MultiplayerParty::SetOwnPlayerId(ReadUint64LE(data + 1));
+		}
 	}
 	break;
 

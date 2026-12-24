@@ -30,6 +30,7 @@
 class Game_Battler;
 class Game_Enemy;
 class Game_Actor;
+class Game_Party_Base;
 class Game_Interpreter;
 class Game_Interpreter_Battle;
 class Spriteset_Battle;
@@ -50,6 +51,9 @@ namespace Game_Battle {
 
 	/** @return true if a battle is currently running */
 	bool IsBattleRunning();
+
+	/** @return the active ally party for the current battle (multiplayer or local) */
+	Game_Party_Base* GetAllyParty();
 
 	/**
 	 * Quits (frees) Game_Battle.

@@ -31,6 +31,8 @@
 #include "packets/npcsync/eventzchangepacket.h"
 #include "settings.h"
 #include "multiplayerstate.h"
+#include "multiplayerparty.h"
+#include "multiplayerbattle.h"
 #include "npc_sync.h"
 #include "nametagscache.h"
 #include "chat_integrated.h"
@@ -452,22 +454,41 @@ void HandleDataPacket(unsigned char* packetData, int byteLength)
 		NpcSync::handleEventZChangePacket(packetHeader.ownerId, zchange.eventId, zchange.layer);
 	}
 	break;
+	case DataPacketSlot::partysync:
+	{
+		MultiplayerParty::HandlePartySyncPacket(packetData, byteLength);
+	}
+	break;
+	case DataPacketSlot::partyitemuse:
+	{
+		MultiplayerParty::HandlePartyItemUsePacket(packetHeader.ownerId, packetData, byteLength);
+	}
+	break;
+	case DataPacketSlot::mpbattlestart:
+	{
+		MultiplayerBattle::HandleBattleStartPacket(packetData, byteLength);
+	}
+	break;
+	case DataPacketSlot::battleaction:
+	{
+		MultiplayerBattle::HandleBattleActionPacket(packetHeader.ownerId, packetData, byteLength);
+	}
+	break;
+	case DataPacketSlot::battleleave:
+	{
+		MultiplayerBattle::HandleBattleLeavePacket(packetData, byteLength);
+	}
+	break;
 	default:
-	#ifdef MULTIPLAYER_PARTIES
-		if(dataOwnerCharacter.get()) 
+		if(packetHeader.slot >= DataPacketSlot::actorinfo0 && packetHeader.slot <= DataPacketSlot::actorinfoLast)
 		{
-			if(packetHeader.slot >= DataPacketSlot::actorinfo0 && packetHeader.slot <= DataPacketSlot::actorinfoLast) 
-			{
-				int actorIndex = packetHeader.slot - DataPacketSlot::actorinfo0;
-				if(sizeof(IActorInfoPacket) != byteLength)
-					return;
-				IActorInfoPacket actorInfo;
-				memcpy(&actorInfo, packetData, sizeof(IActorInfoPacket));
-				dataOwnerCharacter->UpdateActor(&actorInfo, actorIndex);
-			}
+			int actorIndex = packetHeader.slot - DataPacketSlot::actorinfo0;
+			if(sizeof(IActorInfoPacket) != byteLength)
+				return;
+			IActorInfoPacket actorInfo;
+			memcpy(&actorInfo, packetData, sizeof(IActorInfoPacket));
+			MultiplayerParty::HandleActorInfoPacket(packetHeader.ownerId, actorIndex, actorInfo);
 		}
 		break;
-	#endif
-	break;
 	}
 }

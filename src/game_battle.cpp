@@ -31,6 +31,7 @@
 #include "game_pictures.h"
 #include "battle_animation.h"
 #include "game_battle.h"
+#include "multiplayer/multiplayerbattle.h"
 #include <lcf/reader_util.h>
 #include "spriteset_battle.h"
 #include "output.h"
@@ -128,6 +129,13 @@ void Game_Battle::UpdateGraphics() {
 	spriteset->Update();
 }
 
+Game_Party_Base* Game_Battle::GetAllyParty() {
+	if (auto* mpParty = MultiplayerBattle::GetAllyParty()) {
+		return mpParty;
+	}
+	return Main_Data::game_party.get();
+}
+
 bool Game_Battle::CheckWin() {
 	return !Main_Data::game_enemyparty->IsAnyActive();
 }
@@ -135,7 +143,9 @@ bool Game_Battle::CheckWin() {
 bool Game_Battle::CheckLose() {
 	// If there are active characters, but all of them are in a state with Restriction "Do Nothing" and 0% recovery probability (including death), it's game over
 	// Physical recovery doesn't matter in this case
-	for (auto& actor : Main_Data::game_party->GetActors()) {
+	std::vector<Game_Battler*> allies;
+	GetAllyParty()->GetBattlers(allies);
+	for (auto* actor : allies) {
 		if (!actor->IsHidden() && actor->CanActOrRecoverable()) {
 			return false;
 		}
@@ -192,7 +202,7 @@ bool Game_Battle::IsBattleAnimationWaiting() {
 void Game_Battle::UpdateAtbGauges() {
 	std::vector<Game_Battler*> battlers;
 	Main_Data::game_enemyparty->GetBattlers(battlers);
-	Main_Data::game_party->GetBattlers(battlers);
+	GetAllyParty()->GetBattlers(battlers);
 
 	const auto use_2k3e_algo = Player::IsRPG2k3E();
 

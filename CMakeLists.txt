@@ -565,6 +565,10 @@ add_library(${PROJECT_NAME} OBJECT
 	src/multiplayer/settings.cpp
 	src/multiplayer/multiplayerstate.h
 	src/multiplayer/multiplayerstate.cpp
+	src/multiplayer/multiplayerparty.h
+	src/multiplayer/multiplayerparty.cpp
+	src/multiplayer/multiplayerbattle.h
+	src/multiplayer/multiplayerbattle.cpp
 	src/multiplayer/nametags.h
 	src/multiplayer/nametags.cpp
 	src/multiplayer/settings_scene.h

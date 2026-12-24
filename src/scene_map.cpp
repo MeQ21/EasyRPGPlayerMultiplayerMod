@@ -17,6 +17,8 @@
 
 // Headers
 #include "scene_map.h"
+#include "scene_battle.h"
+#include "multiplayer/multiplayerbattle.h"
 #include "scene_mapview.h"
 #include "scene_save.h"
 #include "scene_debug.h"
@@ -315,6 +317,15 @@ bool Scene_Map::UpdateMapView() {
 }
 
 void Scene_Map::vUpdate() {
+	if (MultiplayerBattle::HasPendingJoin()) {
+		auto pj = MultiplayerBattle::TakePendingJoin();
+		MultiplayerBattle::SetJoiningFromNetwork(true);
+		MultiplayerBattle::StartSession(pj.battleId, pj.hostId, pj.participants);
+		Scene::Push(Scene_Battle::Create(pj.args));
+		MultiplayerBattle::SetJoiningFromNetwork(false);
+		return;
+	}
+
 	std::optional<HiddenInput> hidden_input;
 	if (UpdateMapView()) {
 		hidden_input.emplace();

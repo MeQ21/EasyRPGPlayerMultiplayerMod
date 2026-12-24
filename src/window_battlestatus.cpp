@@ -30,6 +30,7 @@
 #include "output.h"
 #include "window_battlestatus.h"
 #include "feature.h"
+#include "multiplayer/multiplayerbattle.h"
 
 Window_BattleStatus::Window_BattleStatus(int ix, int iy, int iwidth, int iheight, bool enemy) :
 	Window_Selectable(ix, iy, iwidth, iheight), mode(ChoiceMode_All), enemy(enemy) {
@@ -68,7 +69,7 @@ void Window_BattleStatus::Refresh() {
 		item_max = Main_Data::game_enemyparty->GetBattlerCount();
 	}
 	else {
-		item_max = Main_Data::game_party->GetBattlerCount();
+		item_max = Game_Battle::GetAllyParty()->GetBattlerCount();
 	}
 
 	item_max = std::min(item_max, 4);
@@ -80,7 +81,7 @@ void Window_BattleStatus::Refresh() {
 			actor = &(*Main_Data::game_enemyparty)[i];
 		}
 		else {
-			actor = &(*Main_Data::game_party)[i];
+			actor = &(*Game_Battle::GetAllyParty())[i];
 		}
 
 		if (!enemy && lcf::Data::battlecommands.battle_type == lcf::rpg::BattleCommands::BattleType_gauge) {
@@ -127,7 +128,7 @@ void Window_BattleStatus::RefreshGauge() {
 				actor = &(*Main_Data::game_enemyparty)[i];
 			}
 			else {
-				actor = &(*Main_Data::game_party)[i];
+				actor = &(*Game_Battle::GetAllyParty())[i];
 			}
 
 			if (!enemy && lcf::Data::battlecommands.battle_type == lcf::rpg::BattleCommands::BattleType_gauge) {
@@ -248,7 +249,7 @@ int Window_BattleStatus::ChooseActiveCharacter() {
 	index = -1;
 	for (int i = 0; i < item_max; i++) {
 		int new_index = (old_index + i) % item_max;
-		if ((*Main_Data::game_party)[new_index].IsAtbGaugeFull()) {
+		if ((*Game_Battle::GetAllyParty())[new_index].IsAtbGaugeFull()) {
 			index = new_index;
 			return index;
 		}
@@ -273,8 +274,9 @@ void Window_BattleStatus::Update() {
 	if (enemy) {
 		item_max = Main_Data::game_enemyparty->GetBattlerCount();
 	} else {
-		item_max = Main_Data::game_party->GetBattlerCount();
+		item_max = Game_Battle::GetAllyParty()->GetBattlerCount();
 	}
+	item_max = std::min(item_max, 4);
 
 	if (item_max != old_item_max) {
 		Refresh();
@@ -287,7 +289,7 @@ void Window_BattleStatus::Update() {
 			Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Cursor));
 			for (int i = 1; i < item_max; i++) {
 				int new_index = (index + i) % item_max;
-				if (IsChoiceValid((*Main_Data::game_party)[new_index])) {
+				if (IsChoiceValid((*Game_Battle::GetAllyParty())[new_index])) {
 					index = new_index;
 					break;
 				}
@@ -297,7 +299,7 @@ void Window_BattleStatus::Update() {
 			Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Cursor));
 			for (int i = item_max - 1; i > 0; i--) {
 				int new_index = (index + i) % item_max;
-				if (IsChoiceValid((*Main_Data::game_party)[new_index])) {
+				if (IsChoiceValid((*Game_Battle::GetAllyParty())[new_index])) {
 					index = new_index;
 					break;
 				}
@@ -343,7 +345,7 @@ void Window_BattleStatus::RefreshActiveFromValid() {
 	if (enemy) {
 		Main_Data::game_enemyparty->GetBattlers(battlers);
 	} else {
-		Main_Data::game_party->GetBattlers(battlers);
+		Game_Battle::GetAllyParty()->GetBattlers(battlers);
 	}
 
 	for (size_t i = 0; i < battlers.size(); ++i) {
