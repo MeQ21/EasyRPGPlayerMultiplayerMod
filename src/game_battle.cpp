@@ -534,13 +534,40 @@ Point Game_Battle::Calculate2k3BattlePosition(const Game_Actor& actor) {
 			position.x = position.x - row_x_offset;
 		}
 
+		if (auto* mpParty = MultiplayerBattle::GetAllyParty()) {
+			const int mpIdx = mpParty->FindActorIndex(&actor);
+			if (mpIdx > 0) {
+				int sameIdBefore = 0;
+				for (int i = 0; i < mpIdx; ++i) {
+					if ((*mpParty)[i].GetId() == actor.GetId()) {
+						++sameIdBefore;
+					}
+				}
+				if (sameIdBefore > 0) {
+					position.x += (sameIdBefore % 2 == 0 ? 1 : -1) * ((sameIdBefore + 1) / 2) * 16;
+					position.y += sameIdBefore * 16;
+				}
+			}
+		}
+
 		// RPG_RT doesn't clamp Y for actors
 		position.x = Utils::Clamp(position.x, half_width, 320 - half_width);
 		return position;
 	}
 
-	const auto idx = Main_Data::game_party->GetActorPositionInParty(actor.GetId());
-	const auto party_size = Main_Data::game_party->GetBattlerCount();
+	int idx = 0;
+	int party_size = 1;
+	int extra_group = 0;
+	if (auto* mpParty = MultiplayerBattle::GetAllyParty()) {
+		const int mpIdx = std::max(0, mpParty->FindActorIndex(&actor));
+		const int total = std::max(1, mpParty->GetBattlerCount());
+		idx = mpIdx % 4;
+		extra_group = mpIdx / 4;
+		party_size = std::min(total, 4);
+	} else {
+		idx = std::max(0, Main_Data::game_party->GetActorPositionInParty(actor.GetId()));
+		party_size = std::clamp(Main_Data::game_party->GetBattlerCount(), 1, 4);
+	}
 
 	const int table_y_idx = (cond == lcf::rpg::System::BattleCondition_surround) ? 2 : 0;
 	const auto grid = CalculateBaseGridPosition(idx, party_size, 0, table_y_idx, form, terrain_id);
@@ -569,6 +596,10 @@ Point Game_Battle::Calculate2k3BattlePosition(const Game_Actor& actor) {
 	}
 
 	position.y = grid.y - half_height;
+	if (extra_group > 0) {
+		position.x -= extra_group * 20;
+		position.y += (extra_group % 2) * 10;
+	}
 
 	// RPG_RT doesn't clamp Y for actors
 	position.x = Utils::Clamp(position.x, half_width, 320 - half_width);
