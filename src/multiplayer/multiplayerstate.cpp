@@ -44,7 +44,18 @@ int customSpriteIndex = -1;
 std::string realSpriteSheet = "";
 int realSpriteIndex = -1;
 
+// The custom frames shown on the local player (and sent to the others): the ones chosen in
+// the page (Frame Sets tab) or, when none are, the ones of the sprite override that applies
 CustomFrameSet ownCustomFrames;
+struct FrameChoice
+{
+	std::string sheet;
+	std::vector<CustomFrame> frames;
+	bool directional = false;
+	bool Active() const { return !sheet.empty() && !frames.empty(); }
+};
+FrameChoice chosenFrames;
+FrameChoice overrideFrames;
 
 SpriteOverrideSet ownSpriteOverrides;
 // What the game set as the player's sprite, before overrides; -1 until it sets one
@@ -192,7 +203,7 @@ void sendAllSettings()
 	sendPacket(spritePacket);
 	if(ownCustomFrames.Active())
 	{
-		OCustomFramesPacket framesPacket(ownCustomFrames.sheet, ownCustomFrames.frames);
+		OCustomFramesPacket framesPacket(ownCustomFrames.sheet, ownCustomFrames.frames, ownCustomFrames.directional);
 		sendMessage((unsigned char*)&framesPacket, framesPacket.ByteLength());
 	}
 	NpcSync::requestAllEventControl();
@@ -335,11 +346,54 @@ void rememberGameSprite(const std::string& sheet, int index)
 	seenGameSprites.Remember(sheet, index);
 }
 
+namespace
+{
+	// Shows (and sends) the chosen custom frames, or else the override's, or none
+	void showOwnCustomFrames()
+	{
+		const FrameChoice& wanted = chosenFrames.Active() ? chosenFrames : overrideFrames;
+		if(!wanted.Active())
+		{
+			if(!ownCustomFrames.Active())
+				return;
+			ownCustomFrames.Clear();
+			OCustomFramesPacket packet("", {});
+			sendMessage((unsigned char*)&packet, packet.ByteLength());
+			return;
+		}
+		// The same frames again: the other players already have them (and get them again with
+		// the rest of the state when the connection is made anew), so nothing is sent
+		const bool unchanged = ownCustomFrames.Active() && ownCustomFrames.sheet == wanted.sheet &&
+			ownCustomFrames.frames == wanted.frames && ownCustomFrames.directional == wanted.directional;
+		if(!ownCustomFrames.Set(wanted.sheet, wanted.frames, wanted.directional) || unchanged)
+			return;
+		OCustomFramesPacket packet(wanted.sheet, wanted.frames, wanted.directional);
+		sendMessage((unsigned char*)&packet, packet.ByteLength());
+	}
+
+	void setOverrideFrames(const SpriteOverride* rule)
+	{
+		if(rule && !rule->frames.empty() && rule->to_sheet.length() < max_custom_frames_sheet_name_length)
+		{
+			overrideFrames.sheet = rule->to_sheet;
+			overrideFrames.frames = rule->frames;
+			overrideFrames.directional = rule->frames_directional;
+		}
+		else
+		{
+			overrideFrames = FrameChoice();
+		}
+		showOwnCustomFrames();
+	}
+}
+
 bool applySpriteOverride(std::string& sheet, int& index)
 {
-	if(explicitSpriteChange)
-		return false;
-	return ownSpriteOverrides.Resolve(sheet, index);
+	// A sprite chosen on purpose (picker) is shown as it is
+	const SpriteOverride* rule = explicitSpriteChange ? nullptr : ownSpriteOverrides.Resolve(sheet, index);
+	// An override to a frame set shows its frames; any other sprite ends them
+	setOverrideFrames(rule);
+	return rule != nullptr;
 }
 
 std::string getOwnGameSprite()
@@ -364,65 +418,26 @@ CustomFrameSet& getOwnCustomFrames()
 	return ownCustomFrames;
 }
 
-namespace
-{
-	// "col,row;col,row" -> frames. Anything else is refused as a whole.
-	bool parseCustomFrameSpec(const std::string& spec, std::vector<CustomFrame>& frames)
-	{
-		const char* cursor = spec.data();
-		const char* end = spec.data() + spec.size();
-		while(cursor < end)
-		{
-			int values[2];
-			for(int i = 0; i < 2; i++)
-			{
-				const auto result = std::from_chars(cursor, end, values[i]);
-				if(result.ec != std::errc{})
-					return false;
-				cursor = result.ptr;
-				const char expected = i < 1 ? ',' : ';';
-				if(cursor < end && *cursor == expected)
-					cursor++;
-				else if(!(i == 1 && cursor == end))
-					return false;
-			}
-			if(frames.size() >= CustomFrameSet::kMaxFrames)
-				return false;
-			CustomFrame frame;
-			frame.col = values[0];
-			frame.row = values[1];
-			frames.push_back(frame);
-		}
-		return !frames.empty();
-	}
-}
-
 bool setOwnCustomFrames(const std::string& sheet, const std::string& spec)
 {
 	if(sheet.empty() || sheet.length() >= max_custom_frames_sheet_name_length)
 		return false;
 	std::vector<CustomFrame> frames;
-	if(!parseCustomFrameSpec(spec, frames))
+	bool directional = false;
+	if(!CustomFrameSet::ParseSpec(spec, frames, &directional))
 		return false;
-	// The same frames again: the other players already have them (and get them again with
-	// the rest of the state when the connection is made anew), so nothing is sent
-	const bool unchanged = ownCustomFrames.Active() && ownCustomFrames.sheet == sheet && ownCustomFrames.frames == frames;
-	if(!ownCustomFrames.Set(sheet, frames))
-		return false;
-	if(unchanged)
-		return true;
-	OCustomFramesPacket packet(sheet, frames);
-	sendMessage((unsigned char*)&packet, packet.ByteLength());
+	chosenFrames.sheet = sheet;
+	chosenFrames.frames = std::move(frames);
+	chosenFrames.directional = directional;
+	showOwnCustomFrames();
 	return true;
 }
 
 void clearOwnCustomFrames()
 {
-	if(!ownCustomFrames.Active())
-		return;
-	ownCustomFrames.Clear();
-	OCustomFramesPacket packet("", {});
-	sendMessage((unsigned char*)&packet, packet.ByteLength());
+	chosenFrames = FrameChoice();
+	// An override to a frame set may still want its frames
+	showOwnCustomFrames();
 }
 
 void restoreRealSprite()

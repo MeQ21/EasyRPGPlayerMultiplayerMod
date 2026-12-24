@@ -719,6 +719,13 @@ Rect Sprite_Character::GetCustomFrameRect() const {
 		return {};
 	}
 	int index = character ? character->GetCustomFrames().cursor : 0;
+	if (custom_directional && character) {
+		// Like a sprite: the row of the direction it faces, the column of its walk step
+		int step = character->GetAnimFrame();
+		if (step >= lcf::rpg::EventPage::Frame_middle2) step = lcf::rpg::EventPage::Frame_middle;
+		const int facing = std::max(0, std::min(3, character->GetFacing()));
+		index = facing * 3 + std::max(0, std::min(2, step));
+	}
 	index = std::abs(index) % static_cast<int>(custom_frame_list.size());
 	const CustomFrame& frame = custom_frame_list[index];
 	return { frame.col * custom_cell_width, frame.row * custom_cell_height, custom_cell_width, custom_cell_height };
@@ -737,6 +744,7 @@ void Sprite_Character::OnCharSpriteReady(FileRequestResult*) {
 
 	custom_mode = false;
 	custom_frame_list.clear();
+	custom_directional = false;
 	if (character) {
 		const CustomFrameSet& custom = character->GetCustomFrames();
 		if (custom.Active() && custom.version == custom_version && custom.sheet == character_name) {
@@ -746,6 +754,7 @@ void Sprite_Character::OnCharSpriteReady(FileRequestResult*) {
 			if (custom_cell_width > 0 && custom_cell_height > 0) {
 				custom_mode = true;
 				custom_frame_list = custom.frames;
+				custom_directional = custom.directional && custom.frames.size() == CustomFrameSet::kDirectionalFrames;
 			}
 		}
 	}

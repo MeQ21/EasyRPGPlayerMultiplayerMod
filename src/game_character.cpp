@@ -293,8 +293,8 @@ const CustomFrameSet& Game_Character::GetCustomFrames() const {
 	return GetType() == Player ? getOwnCustomFrames() : custom_frames;
 }
 
-bool Game_Character::SetCustomFrames(const std::string& sheet, const std::vector<CustomFrame>& frames) {
-	return GetCustomFramesMutable().Set(sheet, frames);
+bool Game_Character::SetCustomFrames(const std::string& sheet, const std::vector<CustomFrame>& frames, bool directional) {
+	return GetCustomFramesMutable().Set(sheet, frames, directional);
 }
 
 void Game_Character::ClearCustomFrames() {

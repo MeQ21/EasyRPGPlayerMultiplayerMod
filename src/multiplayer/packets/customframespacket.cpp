@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <cstring>
 
-OCustomFramesPacket::OCustomFramesPacket(const std::string& sheet, const std::vector<CustomFrame>& frame_list)
+OCustomFramesPacket::OCustomFramesPacket(const std::string& sheet, const std::vector<CustomFrame>& frame_list, bool directional)
 {
 	this->flags = DataPacketFlag::broadcastForMap | DataPacketFlag::saveForPlayer;
 	this->slot = DataPacketSlot::customframes;
@@ -16,6 +16,10 @@ OCustomFramesPacket::OCustomFramesPacket(const std::string& sheet, const std::ve
 		return;
 	}
 	memcpy(this->sheetname, sheet.c_str(), std::min<size_t>(sheet.length(), max_custom_frames_sheet_name_length - 1));
+	if (directional && count == CustomFrameSet::kDirectionalFrames && sheet.length() < max_custom_frames_sheet_name_length - 1)
+	{
+		this->sheetname[max_custom_frames_sheet_name_length - 1] = custom_frames_directional_mark;
+	}
 	for (size_t i = 0; i < count; i++)
 	{
 		this->frames[i] = static_cast<unsigned char>(frame_list[i].row * CustomFrameSet::kColumns + frame_list[i].col);
@@ -28,7 +32,7 @@ unsigned int OCustomFramesPacket::ByteLength() const
 	return static_cast<unsigned int>(headerLength + this->count);
 }
 
-bool ParseCustomFramesPacket(const unsigned char* data, int byteLength, std::string& sheet, std::vector<CustomFrame>& frames)
+bool ParseCustomFramesPacket(const unsigned char* data, int byteLength, std::string& sheet, std::vector<CustomFrame>& frames, bool& directional)
 {
 	const int headerLength = static_cast<int>(sizeof(ICustomFramesPacket) - sizeof(unsigned char) * CustomFrameSet::kMaxFrames);
 	if (!data || byteLength < headerLength)
@@ -51,6 +55,8 @@ bool ParseCustomFramesPacket(const unsigned char* data, int byteLength, std::str
 
 	std::vector<CustomFrame> parsed;
 	std::string parsedSheet;
+	const bool parsedDirectional = count == CustomFrameSet::kDirectionalFrames &&
+		packet.sheetname[max_custom_frames_sheet_name_length - 1] == custom_frames_directional_mark;
 	if (count > 0)
 	{
 		packet.sheetname[max_custom_frames_sheet_name_length - 1] = 0;
@@ -73,5 +79,6 @@ bool ParseCustomFramesPacket(const unsigned char* data, int byteLength, std::str
 	}
 	sheet = std::move(parsedSheet);
 	frames = std::move(parsed);
+	directional = parsedDirectional;
 	return true;
 }

@@ -124,6 +124,8 @@ private:
 	int custom_version = 0;
 	bool custom_mode = false;
 	std::vector<CustomFrame> custom_frame_list;
+	// The list is 4 directions x 3 steps: the frame follows facing and walk step
+	bool custom_directional = false;
 	int custom_cell_width = 0;
 	int custom_cell_height = 0;
 	Rect GetCustomFrameRect() const;

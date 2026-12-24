@@ -166,13 +166,14 @@ void HandleDataPacket(unsigned char* packetData, int byteLength)
 	{
 		std::string sheet;
 		std::vector<CustomFrame> frames;
+		bool directional = false;
 		// Wrong size or unusable frames: ignore the whole packet
-		if(!ParseCustomFramesPacket(packetData, byteLength, sheet, frames))
+		if(!ParseCustomFramesPacket(packetData, byteLength, sheet, frames, directional))
 			return;
 		if(frames.empty())
 			dataOwnerCharacter->ClearCustomFrames();
 		else
-			dataOwnerCharacter->SetCustomFrames(sheet, frames);
+			dataOwnerCharacter->SetCustomFrames(sheet, frames, directional);
 	}
 	break;
 	case DataPacketSlot::typing:
