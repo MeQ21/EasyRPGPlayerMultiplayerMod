@@ -92,6 +92,12 @@ public:
 	void CommandContinue();
 
 	/**
+	 * Option Autosaves.
+	 * Shows the Autosaves Load-Screen (Scene_Autosave).
+	 */
+	void CommandAutosaves();
+
+	/**
 	 * Option Import.
 	 * Shows the Import screen, for use with multi-game save files.
 	 */
@@ -144,15 +150,19 @@ private:
 	struct CommandIndices {
 		int new_game =  0;
 		int continue_game =  1;
+		int autosaves = 2;
 		int import = -1;
 		int settings = -1;
 		int translate = -1;
-		int exit =  2;
+		int exit =  3;
 	};
 	CommandIndices indices;
 
 	/** Contains the state of continue button. */
 	bool continue_enabled = false;
+
+	/** Contains the state of autosaves button. */
+	bool autosaves_enabled = false;
 
 	bool restart_title_cache = false;
 

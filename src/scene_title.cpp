@@ -39,8 +39,10 @@
 #include "player.h"
 #include "translation.h"
 #include "scene_battle.h"
+#include "scene_autosave.h"
 #include "scene_import.h"
 #include "scene_load.h"
+#include "autosave.h"
 #include "window_command.h"
 #include "baseui.h"
 #include <lcf/reader_util.h>
@@ -150,6 +152,8 @@ void Scene_Title::vUpdate() {
 			CommandNewGame();
 		} else if (index == indices.continue_game) {  // Load Game
 			CommandContinue();
+		} else if (index == indices.autosaves) {  // Autosaves
+			CommandAutosaves();
 		} else if (index == indices.import) {  // Import (multi-part games)
 			CommandImport();
 		} else if (index == indices.settings) {
@@ -172,9 +176,12 @@ void Scene_Title::Refresh() {
 	// Enable load game if available
 	continue_enabled = FileFinder::HasSavegame();
 	if (continue_enabled) {
-		command_window->SetIndex(1);
+		command_window->SetIndex(indices.continue_game);
 	}
-	command_window->SetItemEnabled(1, continue_enabled);
+	command_window->SetItemEnabled(indices.continue_game, continue_enabled);
+
+	autosaves_enabled = Autosave::HasAutosave();
+	command_window->SetItemEnabled(indices.autosaves, autosaves_enabled);
 }
 
 void Scene_Title::OnTranslationChanged() {
@@ -214,6 +221,7 @@ void Scene_Title::CreateCommandWindow() {
 	std::vector<std::string> options;
 	options.push_back(ToString(lcf::Data::terms.new_game));
 	options.push_back(ToString(lcf::Data::terms.load_game));
+	options.push_back("Autosaves");
 
 	// Reset index to fix issues on reuse.
 	indices = CommandIndices();
@@ -301,6 +309,17 @@ void Scene_Title::CommandContinue() {
 	}
 
 	Scene::Push(std::make_shared<Scene_Load>());
+}
+
+void Scene_Title::CommandAutosaves() {
+	if (autosaves_enabled) {
+		Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Decision));
+	} else {
+		Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Buzzer));
+		return;
+	}
+
+	Scene::Push(std::make_shared<Scene_Autosave>());
 }
 
 void Scene_Title::CommandImport() {

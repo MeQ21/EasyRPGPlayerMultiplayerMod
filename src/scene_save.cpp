@@ -91,6 +91,10 @@ bool Scene_Save::Save(const FilesystemView& fs, int slot_id, bool prepare_save) 
 }
 
 bool Scene_Save::Save(std::ostream& os, int slot_id, bool prepare_save) {
+	return Serialize(os, slot_id, prepare_save, true, nullptr);
+}
+
+bool Scene_Save::Serialize(std::ostream& os, int slot_id, bool prepare_save, bool update_save_metadata, double* out_timestamp) {
 	lcf::rpg::Save save;
 	auto& title = save.title;
 	// TODO: Maybe find a better place to setup the save file?
@@ -122,7 +126,9 @@ bool Scene_Save::Save(std::ostream& os, int slot_id, bool prepare_save) {
 		title.hero_name = ToString(actor->GetName());
 	}
 
-	Main_Data::game_system->SetSaveSlot(slot_id);
+	if (update_save_metadata) {
+		Main_Data::game_system->SetSaveSlot(slot_id);
+	}
 	save.party_location = Main_Data::game_player->GetSaveData();
 	Game_Map::PrepareSave(save);
 
@@ -131,7 +137,13 @@ bool Scene_Save::Save(std::ostream& os, int slot_id, bool prepare_save) {
 		int codepage = Tr::HasActiveTranslation() ? 65001 : 0;
 
 		lcf::LSD_Reader::PrepareSave(save, PLAYER_SAVEGAME_VERSION, codepage);
-		Main_Data::game_system->IncSaveCount();
+		if (update_save_metadata) {
+			Main_Data::game_system->IncSaveCount();
+		}
+	}
+
+	if (out_timestamp) {
+		*out_timestamp = save.title.timestamp;
 	}
 
 	save.targets = Main_Data::game_targets->GetSaveData();
@@ -156,9 +168,10 @@ bool Scene_Save::Save(std::ostream& os, int slot_id, bool prepare_save) {
 	auto lcf_engine = Player::IsRPG2k3() ? lcf::EngineVersion::e2k3 : lcf::EngineVersion::e2k;
 	bool res = lcf::LSD_Reader::Save(os, save, lcf_engine, Player::encoding);
 
-	Main_Data::game_dynrpg->Save(slot_id);
-
-	AsyncHandler::SaveFilesystem();
+	if (update_save_metadata) {
+		Main_Data::game_dynrpg->Save(slot_id);
+		AsyncHandler::SaveFilesystem();
+	}
 
 	return res;
 }

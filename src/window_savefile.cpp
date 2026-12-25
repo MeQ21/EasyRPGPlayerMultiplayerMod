@@ -82,6 +82,10 @@ void Window_SaveFile::SetCorrupted(bool corrupted) {
 	this->corrupted = corrupted;
 }
 
+void Window_SaveFile::SetTimestampText(std::string text) {
+	timestamp_text = std::move(text);
+}
+
 bool Window_SaveFile::IsValid() const {
 	return has_save && !corrupted;
 }
@@ -98,16 +102,20 @@ void Window_SaveFile::Refresh() {
 	contents->Clear();
 
 	Font::SystemColor fc = has_save ? Font::ColorDefault : Font::ColorDisabled;
+	const bool compact = !timestamp_text.empty();
+	const int y0 = compact ? 0 : 2;
+	const int y1 = compact ? 12 : 18;
+	const int y2 = compact ? 24 : 34;
 
-	contents->TextDraw(4, 2, fc, GetSaveFileName());
-	contents->TextDraw(4 + Text::GetSize(*Font::Default(), GetSaveFileName()).width, 2, fc, " ");
+	contents->TextDraw(4, y0, fc, GetSaveFileName());
+	contents->TextDraw(4 + Text::GetSize(*Font::Default(), GetSaveFileName()).width, y0, fc, " ");
 
 	std::stringstream out;
 	out << std::setw(2) << std::setfill(' ') << index + 1;
-	contents->TextDraw(4 + Text::GetSize(*Font::Default(), GetSaveFileName()).width + Text::GetSize(*Font::Default(), " ").width / 2, 2, fc, out.str());
+	contents->TextDraw(4 + Text::GetSize(*Font::Default(), GetSaveFileName()).width + Text::GetSize(*Font::Default(), " ").width / 2, y0, fc, out.str());
 
 	if (corrupted) {
-		contents->TextDraw(4, 16 + 2, Font::ColorKnockout, "Savegame corrupted");
+		contents->TextDraw(4, y1, Font::ColorKnockout, "Savegame corrupted");
 		return;
 	}
 
@@ -118,9 +126,9 @@ void Window_SaveFile::Refresh() {
 	out.str("");
 	if (override_index > 0) {
 		out << lcf::Data::terms.file << std::setw(3) << std::setfill(' ') << override_index;
-		contents->TextDraw(4, 16+2, fc, out.str());
+		contents->TextDraw(4, y1, fc, out.str());
 	} else {
-		contents->TextDraw(4, 16 + 2, fc, data.hero_name);
+		contents->TextDraw(4, y1, fc, data.hero_name);
 	}
 
 	auto lvl_short = ToString(lcf::Data::terms.lvl_short);
@@ -128,24 +136,28 @@ void Window_SaveFile::Refresh() {
 		lvl_short.resize(2, ' ');
 	}
 
-	contents->TextDraw(4, 32 + 2, 1, lvl_short);
+	contents->TextDraw(4, y2, 1, lvl_short);
 
 	int lx = Text::GetSize(*Font::Default(), lvl_short).width;
 	out.str("");
 	out << std::setw(2) << std::setfill(' ') << data.hero_level;
-	contents->TextDraw(4 + lx, 32 + 2, fc, out.str());
+	contents->TextDraw(4 + lx, y2, fc, out.str());
 
 	auto hp_short = ToString(lcf::Data::terms.hp_short);
 	if (hp_short.size() != 2) {
 		hp_short.resize(2, ' ');
 	}
 
-	contents->TextDraw(46, 32 + 2, 1, hp_short);
+	contents->TextDraw(46, y2, 1, hp_short);
 
 	int hx = Text::GetSize(*Font::Default(), hp_short).width;
 	out.str("");
 	out << std::setw(Player::IsRPG2k3() ? 4 : 3) << std::setfill(' ') << data.hero_hp;
-	contents->TextDraw(46 + hx, 32 + 2, fc, out.str());
+	contents->TextDraw(46 + hx, y2, fc, out.str());
+
+	if (compact) {
+		contents->TextDraw(4, 36, Font::ColorDisabled, timestamp_text);
+	}
 
 	int i = 0;
 	DrawFace(data.face1_name, data.face1_id, 92 + i++ * 56, 0, false);

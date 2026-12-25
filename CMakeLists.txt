@@ -42,6 +42,8 @@ add_library(${PROJECT_NAME} OBJECT
 	src/async_handler.cpp
 	src/async_handler.h
 	src/async_op.h
+	src/autosave.cpp
+	src/autosave.h
 	src/algo.h
 	src/algo.cpp
 	src/attribute.h
@@ -307,6 +309,8 @@ add_library(${PROJECT_NAME} OBJECT
 	src/scene_actortarget.h
 	src/scene_battle.cpp
 	src/scene_battle.h
+	src/scene_autosave.cpp
+	src/scene_autosave.h
 	src/scene_battle_rpg2k3.cpp
 	src/scene_battle_rpg2k3.h
 	src/scene_battle_rpg2k.cpp
