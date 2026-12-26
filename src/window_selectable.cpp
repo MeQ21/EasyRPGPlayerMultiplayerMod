@@ -24,6 +24,7 @@
 #include "baseui.h"
 #include "main_data.h"
 #include "system.h"
+#include <algorithm>
 
 constexpr int arrow_animation_frames = 20;
 
@@ -44,13 +45,13 @@ namespace {
 	}
 }
 
-void Window_Selectable::UpdateMouse() {
+void Window_Selectable::UpdateMouse(bool force) {
 #if defined(USE_MOUSE_OR_TOUCH) && defined(SUPPORT_MOUSE_OR_TOUCH)
 	const Point mouse = Input::GetMousePosition();
 	const bool clicked = Input::IsRawKeyTriggered(Input::Keys::MOUSE_LEFT);
 	const bool moved = mouse.x != last_mouse_pos.x || mouse.y != last_mouse_pos.y;
 	last_mouse_pos = mouse;
-	if ((!moved && !clicked) || !IsVisible() || IsOpeningOrClosing()
+	if ((!moved && !clicked && !force) || !IsVisible() || IsOpeningOrClosing()
 			|| BaseUi::IsOutsideGameArea(mouse)) {
 		return;
 	}
@@ -215,7 +216,43 @@ void Window_Selectable::Update() {
 			}
 		}
 
-		UpdateMouse();
+		// The mouse wheel over a menu scrolls the list itself, like a web page,
+		// instead of moving the cursor (a list that fits in the window doesn't
+		// move). The cursor then follows whatever item ends up under the mouse,
+		// so the wheel and hovering don't fight over the selection. Away from
+		// the menu, the wheel still moves the cursor as before.
+		bool wheel_used = false;
+		bool wheel_scrolled = false;
+#if defined(USE_MOUSE_OR_TOUCH) && defined(SUPPORT_MOUSE_OR_TOUCH)
+		{
+			const int wheel = Input::IsTriggered(Input::SCROLL_DOWN) ? 1
+				: Input::IsTriggered(Input::SCROLL_UP) ? -1 : 0;
+			const int page_rows = GetPageRowMax();
+			const int max_top = GetRowMax() - page_rows;
+			const Point mouse = Input::GetMousePosition();
+			const bool over_window = mouse.x >= GetX() && mouse.x < GetX() + GetWidth()
+				&& mouse.y >= GetY() && mouse.y < GetY() + GetHeight();
+			if (wheel != 0 && over_window && !BaseUi::IsOutsideGameArea(mouse)) {
+				wheel_used = true;
+			}
+			if (wheel_used && max_top > 0 && page_rows > 0) {
+				// 3 rows per wheel notch, like scrolling a web page
+				const int top = std::clamp(GetTopRow() + wheel * 3, 0, max_top);
+				if (top != GetTopRow()) {
+					SetOy(top * menu_item_height);
+					// Keep the cursor inside the visible rows so the list stays put
+					const int row = index / column_max;
+					const int new_row = std::clamp(row, top, top + page_rows - 1);
+					if (new_row != row) {
+						index = std::min(item_max - 1, new_row * column_max + index % column_max);
+					}
+					wheel_scrolled = true;
+				}
+			}
+		}
+#endif
+
+		UpdateMouse(wheel_scrolled);
 
 		int old_index = index;
 
@@ -225,7 +262,7 @@ void Window_Selectable::Update() {
 				index = (index + column_max) % item_max;
 			}
 		};
-		if (Input::IsTriggered(Input::DOWN) || Input::IsTriggered(Input::SCROLL_DOWN)) {
+		if (Input::IsTriggered(Input::DOWN) || (!wheel_used && Input::IsTriggered(Input::SCROLL_DOWN))) {
 			move_down();
 		} else if (Input::IsRepeated(Input::DOWN)) {
 			if (endless_scrolling || (index + column_max) % item_max > index) {
@@ -239,7 +276,7 @@ void Window_Selectable::Update() {
 				index = (index - column_max + item_max) % item_max;
 			}
 		};
-		if (Input::IsTriggered(Input::UP) || Input::IsTriggered(Input::SCROLL_UP)) {
+		if (Input::IsTriggered(Input::UP) || (!wheel_used && Input::IsTriggered(Input::SCROLL_UP))) {
 			move_up();
 		} else if (Input::IsRepeated(Input::UP)) {
 			if (endless_scrolling || (index - column_max + item_max) % item_max < index) {

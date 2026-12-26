@@ -4,6 +4,7 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include "customframes.h"
 
 // Sprite overrides: rules that swap the sprite the game gives the local player for
 // one of your own, e.g. "sheet abc #3 -> sheet mine #0" for a sitting pose.
@@ -13,7 +14,9 @@
 // The swap happens when the game sets the player's graphic, so every other player
 // gets the replaced sheet through the normal sprite packet and sees it too.
 // Rules come from the web page as text, one rule per line:
-//     from_sheet <TAB> from_index <TAB> to_sheet <TAB> to_index
+//     from_sheet <TAB> from_index <TAB> to_sheet <TAB> to_index [<TAB> frames]
+// With frames ("col,row;col,row", see CustomFrameSet::ParseSpec) the replacement is a
+// saved frame set: those frames of to_sheet, shown as custom frames.
 // The first rule that matches wins; a rule for one sprite beats a whole-sheet rule.
 
 struct SpriteOverride
@@ -22,6 +25,10 @@ struct SpriteOverride
 	int from_index = -1; // -1: every sprite of the sheet
 	std::string to_sheet;
 	int to_index = -1; // -1: same index as the original
+	// Not empty: show these frames of to_sheet (custom frames) in place of a sprite
+	std::vector<CustomFrame> frames;
+	// The frames are a multi-directional set ("dir:" in front of them)
+	bool frames_directional = false;
 };
 
 struct SpriteOverrideSet
@@ -73,8 +80,8 @@ struct SpriteOverrideSet
 		return rules.size();
 	}
 
-	// Returns true and changes name/index when a rule applies
-	bool Resolve(std::string& name, int& index) const
+	// Returns the rule that applies (and changes name/index), or nullptr
+	const SpriteOverride* Resolve(std::string& name, int& index) const
 	{
 		const SpriteOverride* whole_sheet = nullptr;
 		for (const auto& rule : rules)
@@ -86,7 +93,7 @@ struct SpriteOverrideSet
 			if (rule.from_index == index)
 			{
 				Apply(rule, name, index);
-				return true;
+				return &rule;
 			}
 			if (rule.from_index == -1 && !whole_sheet)
 			{
@@ -96,9 +103,9 @@ struct SpriteOverrideSet
 		if (whole_sheet)
 		{
 			Apply(*whole_sheet, name, index);
-			return true;
+			return whole_sheet;
 		}
-		return false;
+		return nullptr;
 	}
 
 private:
@@ -116,17 +123,17 @@ private:
 		}
 	}
 
-	// Splits at tabs into exactly four fields
+	// Splits at tabs into four fields, or five with frames
 	void AddLine(std::string_view line)
 	{
 		if (!line.empty() && line.back() == '\r')
 		{
 			line.remove_suffix(1);
 		}
-		std::string_view fields[4];
+		std::string_view fields[5];
 		size_t count = 0;
 		size_t start = 0;
-		while (count < 4)
+		while (count < 5)
 		{
 			const size_t tab = line.find('\t', start);
 			if (tab == std::string_view::npos)
@@ -138,7 +145,7 @@ private:
 			fields[count++] = line.substr(start, tab - start);
 			start = tab + 1;
 		}
-		if (count != 4 || start <= line.size())
+		if ((count != 4 && count != 5) || start <= line.size())
 		{
 			return; // too few or too many fields
 		}
@@ -156,7 +163,12 @@ private:
 		{
 			return;
 		}
-		if (SameSheet(rule.from_sheet, rule.to_sheet) && (rule.to_index == -1 || rule.to_index == rule.from_index))
+		if (count == 5 && !CustomFrameSet::ParseSpec(fields[4], rule.frames, &rule.frames_directional))
+		{
+			return;
+		}
+		if (rule.frames.empty() && SameSheet(rule.from_sheet, rule.to_sheet) &&
+			(rule.to_index == -1 || rule.to_index == rule.from_index))
 		{
 			return; // swaps a sprite for itself
 		}

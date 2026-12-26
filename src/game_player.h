@@ -208,6 +208,8 @@ private:
 	int click_frame = 0;
 	int click_last_frame = -1000;
 	int click_count = 0;
+	/** The last click was on the player itself (a step forward) */
+	bool click_on_self = false;
 	/** @} */
 
 	TeleportTarget teleport_target;

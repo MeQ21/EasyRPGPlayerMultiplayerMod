@@ -27,6 +27,7 @@
 #include "output.h"
 #include <lcf/reader_util.h>
 #include <player.h>
+#include "multiplayer/multiplayerparty.h"
 
 Scene_ActorTarget::Scene_ActorTarget(int item_id) :
 	id(item_id), actor_index(0), use_item(true) {
@@ -116,7 +117,32 @@ void Scene_ActorTarget::UpdateItem() {
 			Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Buzzer));
 			return;
 		}
-		if (Main_Data::game_party->UseItem(id, target_window->GetActor())) {
+		Game_Actor* target_actor = target_window->GetActor();
+		uint64_t remote_owner_id = 0;
+		int remote_actor_idx = 0;
+		const bool is_remote_target = target_actor != nullptr &&
+			MultiplayerParty::FindRemoteActor(target_actor, remote_owner_id, remote_actor_idx);
+
+		bool used_item = false;
+		if (is_remote_target) {
+			if (target_actor->UseItem(id, nullptr)) {
+				Main_Data::game_party->ConsumeItemUse(id);
+				MultiplayerParty::SendPartyItemUse(remote_owner_id, remote_actor_idx, id, false);
+				used_item = true;
+			}
+		} else {
+			used_item = Main_Data::game_party->UseItem(id, target_actor);
+			if (used_item && target_actor == nullptr && MultiplayerParty::IsInParty()) {
+				const uint64_t own_id = MultiplayerParty::GetOwnPlayerId();
+				for (uint64_t member_id : MultiplayerParty::GetMemberIds()) {
+					if (member_id != 0 && member_id != own_id) {
+						MultiplayerParty::SendPartyItemUse(member_id, 0, id, true);
+					}
+				}
+			}
+		}
+
+		if (used_item) {
 			auto* item = lcf::ReaderUtil::GetElement(lcf::Data::items, id);
 			assert(item);
 

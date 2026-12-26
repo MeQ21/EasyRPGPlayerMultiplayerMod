@@ -32,6 +32,7 @@ namespace Settings
 	extern bool joinMessages;
 	extern bool offscreenArrows;
 	extern bool teleportDirections;
+	extern bool mapTeleportLabels;
 	extern bool pathDebugging;
 	extern bool mapInfoDisplay;
 	extern bool clickToWalk;

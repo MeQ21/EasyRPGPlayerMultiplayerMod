@@ -105,6 +105,9 @@ void GetActiveTeleports(ActiveTeleportCallback callback, void* context);
 /** Updates a location name received from the frontend's maps.json index. */
 void SetMapLocationName(int map_id, const std::string& location_name);
 
+/** Display name of a map: the frontend's location name, else the map tree name, else the id. */
+std::string GetMapLocationName(int map_id);
+
 /** Updates the visible location labels for this frame. */
 void UpdateTeleportDirections();
 
@@ -113,6 +116,17 @@ std::string GetTeleportPathTargets();
 
 /** Selects an active teleport event as the path target and optionally enables auto-walking. */
 std::string SetTeleportPathTarget(int event_id, bool auto_walk);
+
+/** Like SetTeleportPathTarget, to any tile of the current map (a teleport on it is entered properly). */
+std::string SetTeleportPathTile(int x, int y, bool auto_walk);
+
+/** Tile the current path leads to; false when there is no path on this map. */
+bool GetTeleportPathTile(int& x, int& y);
+
+using TeleportPathSegmentCallback = void (*)(int from_x, int from_y, int to_x, int to_y, void* context);
+
+/** Calls back every walked step of the current path from the hero, in tiles; false if there is none. */
+bool VisitTeleportPath(TeleportPathSegmentCallback callback, void* context);
 
 /** Starts automatically walking to random reachable teleport destinations across maps. */
 std::string StartTeleportAutoExplore();

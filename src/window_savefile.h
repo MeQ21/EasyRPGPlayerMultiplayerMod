@@ -87,6 +87,11 @@ public:
 	 */
 	void SetCorrupted(bool corrupted);
 
+	/**
+	 * Sets an optional timestamp string to display in the slot.
+	 */
+	void SetTimestampText(std::string text);
+
 	void Update() override;
 
 protected:
@@ -98,6 +103,7 @@ protected:
 	int index = 0;
 	std::string override_name;
 	int override_index = 0;
+	std::string timestamp_text;
 	lcf::rpg::SaveTitle data;
 	bool corrupted = false;
 	bool has_save = false;

@@ -33,6 +33,7 @@
 
 #include "async_handler.h"
 #include "audio.h"
+#include "autosave.h"
 #include "cache.h"
 #include "rand.h"
 #include "cmdline_parser.h"
@@ -58,6 +59,7 @@
 #include "game_targets.h"
 #include "game_windows.h"
 #include "graphics.h"
+#include "multiplayer/connection.h"
 #include <lcf/inireader.h>
 #include "input.h"
 #include <lcf/ldb/reader.h>
@@ -212,6 +214,7 @@ void Player::Init(std::vector<std::string> args) {
 	player_config = std::move(cfg.player);
 
 	last_auto_screenshot = Game_Clock::now();
+	Autosave::Init();
 }
 
 void Player::Run() {
@@ -369,6 +372,7 @@ void Player::Update(bool update_scene) {
 
 	Audio().Update();
 	Input::Update();
+	ConnectionUpdate();
 
 	// Game events can query full screen status and change their behavior, so this needs to
 	// be a game key and not a system key.
@@ -395,6 +399,7 @@ void Player::Update(bool update_scene) {
 		}
 		RuntimePatches::OnUpdate();
 		Scene::instance->Update();
+		Autosave::Update();
 	}
 
 #if defined(__ANDROID__) && !defined(USE_LIBRETRO)
@@ -427,6 +432,8 @@ int Player::GetFrames() {
 
 void Player::Exit() {
 	Player::exit_flag = true;
+
+	Autosave::Shutdown();
 
 	if (player_config.settings_autosave.Get()) {
 		Scene_Settings::SaveConfig(true);
@@ -969,6 +976,7 @@ void Player::RestoreBaseResolution() {
 
 void Player::ResetGameObjects() {
 	// The init order is important
+	Autosave::ResetSession();
 	ManiacPatch::GlobalSave::Save(true);
 
 	Main_Data::Cleanup();
@@ -1188,6 +1196,7 @@ static void OnMapSaveFileReady(FileRequestResult*, lcf::rpg::Save save) {
 
 void Player::LoadSavegame(const std::string& save_name, int save_id) {
 	Output::Debug("Loading Save {}", save_name);
+	Autosave::ResetSession();
 
 	bool load_on_map = Scene::instance->type == Scene::Map;
 
@@ -1312,6 +1321,7 @@ static void OnMapFileReady(FileRequestResult*) {
 }
 
 void Player::SetupNewGame() {
+	Autosave::ResetSession();
 	Main_Data::game_system->BgmFade(800, true);
 	Main_Data::game_system->ResetFrameCounter();
 	auto title = Scene::Find(Scene::Title);

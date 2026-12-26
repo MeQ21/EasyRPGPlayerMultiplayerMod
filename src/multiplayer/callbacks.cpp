@@ -5,6 +5,7 @@
 #include "packets/chatmsgpacket.h"
 #include "settings.h"
 #include "multiplayerstate.h"
+#include "multiplayerparty.h"
 #include "init.h"
 #include "multiplayercharacter.h"
 #include "output.h"
@@ -53,7 +54,8 @@ void sendChatMessage(const std::string& text, const std::string nametag, bool is
 	OChatMsgPacket chatPacket(text, nametag, flags);
     sendMessage((unsigned char*)&chatPacket, sizeof(chatPacket));
 	CancelOwnTyping();
-	if(Settings::chatBubbles) CreateOwnTextBubble(text);
+	const bool isCommandPayload = (text.rfind("[pm", 0) == 0) || (text.rfind("[party]", 0) == 0);
+	if(Settings::chatBubbles && !isCommandPayload) CreateOwnTextBubble(text);
 }
 
 void setShowOwnNametag(bool show) 
@@ -246,6 +248,7 @@ EMSCRIPTEN_BINDINGS(my_module) {
 	emscripten::function("setTeleportLocationName", &setTeleportLocationName);
 	emscripten::function("getTeleportPathTargets", &Multiplayer::GetTeleportPathTargets);
 	emscripten::function("setTeleportPathTarget", &Multiplayer::SetTeleportPathTarget);
+	emscripten::function("setTeleportPathTile", &Multiplayer::SetTeleportPathTile);
 	emscripten::function("startTeleportAutoExplore", &Multiplayer::StartTeleportAutoExplore);
 	emscripten::function("clearTeleportPath", &Multiplayer::ClearTeleportPath);
 	emscripten::function("notifyOwnTyping", &NotifyOwnTyping);
@@ -260,5 +263,6 @@ EMSCRIPTEN_BINDINGS(my_module) {
 	emscripten::function("mutePlayer", &mutePlayerById);
 	emscripten::function("unmutePlayer", &unmutePlayerById);
 	emscripten::function("setMutedPlayers", &setMutedPlayers);
+	emscripten::function("getPartyState", &MultiplayerParty::GetPartyStateJson);
 }
 #endif

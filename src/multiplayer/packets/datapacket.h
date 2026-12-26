@@ -78,6 +78,13 @@ struct DataPacketSlot
 		pbattleanim, //Battle animation played above the player character.
 		customframes, //Ordered frames cut out of a sheet, drawn instead of the normal sprite (variable length).
 		typing, //Whether the player is typing a chat message, one byte (never stored).
+		SlotsRange(actorinfo, ACTOR_SLOTS),
+		partysync,
+		partyitemuse,
+		mpbattlestart,
+		battleaction,
+		battleleave,
+		battleatb,
 		lastSlot //
 	};
 };

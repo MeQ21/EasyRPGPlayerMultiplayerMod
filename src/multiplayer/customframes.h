@@ -1,6 +1,8 @@
 #pragma once
+#include <charconv>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // Custom frames: a character shown as an ordered list of frames taken from one
@@ -30,6 +32,11 @@ struct CustomFrame
 struct CustomFrameSet
 {
 	static constexpr int kMaxFrames = 16;
+	// A multi-directional set has 4 rows of 3 frames, one row per direction the character
+	// faces, in the order of a charset sprite: up, right, down, left. In a row the frames are
+	// the walk steps, like the 3 columns of a sprite.
+	static constexpr int kDirectionalFrames = 12;
+	static constexpr std::string_view kDirectionalPrefix = "dir:";
 	static constexpr int kColumns = 12;
 	static constexpr int kRows = 8;
 	// Ticks a character has to stand still before it goes back to the first frame.
@@ -39,6 +46,8 @@ struct CustomFrameSet
 	// Sheet the frames come from, as in a CharSet name (no extension)
 	std::string sheet;
 	std::vector<CustomFrame> frames;
+	// The frames are 4 directions x 3 steps (see kDirectionalFrames), shown by facing and step
+	bool directional = false;
 	// Changes every time the set changes, so sprites know to reload
 	int version = 0;
 	// Frame shown right now
@@ -55,10 +64,75 @@ struct CustomFrameSet
 		return frame.col >= 0 && frame.col < kColumns && frame.row >= 0 && frame.row < kRows;
 	}
 
+	// "col,row;col,row" -> frames, each one on the sheet. Anything else is refused as a whole.
+	// "dir:" in front: a multi-directional set, which has exactly 12 frames.
+	static bool ParseSpec(std::string_view spec, std::vector<CustomFrame>& frames, bool* directional = nullptr)
+	{
+		frames.clear();
+		const bool is_directional = spec.substr(0, kDirectionalPrefix.size()) == kDirectionalPrefix;
+		if (is_directional)
+		{
+			spec.remove_prefix(kDirectionalPrefix.size());
+		}
+		if (directional)
+		{
+			*directional = is_directional;
+		}
+		else if (is_directional)
+		{
+			return false;
+		}
+		const char* cursor = spec.data();
+		const char* end = spec.data() + spec.size();
+		while (cursor < end)
+		{
+			int values[2];
+			for (int i = 0; i < 2; i++)
+			{
+				const auto result = std::from_chars(cursor, end, values[i]);
+				if (result.ec != std::errc{})
+				{
+					return false;
+				}
+				cursor = result.ptr;
+				const char expected = i < 1 ? ',' : ';';
+				if (cursor < end && *cursor == expected)
+				{
+					cursor++;
+				}
+				else if (!(i == 1 && cursor == end))
+				{
+					return false;
+				}
+			}
+			if (frames.size() >= kMaxFrames)
+			{
+				return false;
+			}
+			CustomFrame frame;
+			frame.col = values[0];
+			frame.row = values[1];
+			if (!IsValid(frame))
+			{
+				return false;
+			}
+			frames.push_back(frame);
+		}
+		if (is_directional && frames.size() != kDirectionalFrames)
+		{
+			return false;
+		}
+		return !frames.empty();
+	}
+
 	// Returns false and changes nothing when the input is not usable
-	bool Set(const std::string& new_sheet, const std::vector<CustomFrame>& new_frames)
+	bool Set(const std::string& new_sheet, const std::vector<CustomFrame>& new_frames, bool new_directional = false)
 	{
 		if (new_sheet.empty() || new_frames.empty() || new_frames.size() > kMaxFrames)
+		{
+			return false;
+		}
+		if (new_directional && new_frames.size() != kDirectionalFrames)
 		{
 			return false;
 		}
@@ -69,13 +143,14 @@ struct CustomFrameSet
 				return false;
 			}
 		}
-		if (sheet == new_sheet && frames == new_frames)
+		if (sheet == new_sheet && frames == new_frames && directional == new_directional)
 		{
 			// Same set again (e.g. sent again to someone who joins): keep animating
 			return true;
 		}
 		sheet = new_sheet;
 		frames = new_frames;
+		directional = new_directional;
 		cursor = 0;
 		idle_ticks = 0;
 		tick = 0;
@@ -91,6 +166,7 @@ struct CustomFrameSet
 		}
 		sheet.clear();
 		frames.clear();
+		directional = false;
 		cursor = 0;
 		idle_ticks = 0;
 		tick = 0;

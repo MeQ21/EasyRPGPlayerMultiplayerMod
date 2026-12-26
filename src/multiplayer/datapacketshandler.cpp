@@ -31,6 +31,8 @@
 #include "packets/npcsync/eventzchangepacket.h"
 #include "settings.h"
 #include "multiplayerstate.h"
+#include "multiplayerparty.h"
+#include "multiplayerbattle.h"
 #include "npc_sync.h"
 #include "nametagscache.h"
 #include "chat_integrated.h"
@@ -166,13 +168,14 @@ void HandleDataPacket(unsigned char* packetData, int byteLength)
 	{
 		std::string sheet;
 		std::vector<CustomFrame> frames;
+		bool directional = false;
 		// Wrong size or unusable frames: ignore the whole packet
-		if(!ParseCustomFramesPacket(packetData, byteLength, sheet, frames))
+		if(!ParseCustomFramesPacket(packetData, byteLength, sheet, frames, directional))
 			return;
 		if(frames.empty())
 			dataOwnerCharacter->ClearCustomFrames();
 		else
-			dataOwnerCharacter->SetCustomFrames(sheet, frames);
+			dataOwnerCharacter->SetCustomFrames(sheet, frames, directional);
 	}
 	break;
 	case DataPacketSlot::typing:
@@ -451,22 +454,52 @@ void HandleDataPacket(unsigned char* packetData, int byteLength)
 		NpcSync::handleEventZChangePacket(packetHeader.ownerId, zchange.eventId, zchange.layer);
 	}
 	break;
+	case DataPacketSlot::partysync:
+	{
+		if (packetHeader.ownerId != 0) {
+			return;
+		}
+		MultiplayerParty::HandlePartySyncPacket(packetData, byteLength);
+	}
+	break;
+	case DataPacketSlot::partyitemuse:
+	{
+		MultiplayerParty::HandlePartyItemUsePacket(packetHeader.ownerId, packetData, byteLength);
+	}
+	break;
+	case DataPacketSlot::mpbattlestart:
+	{
+		MultiplayerBattle::HandleBattleStartPacket(packetData, byteLength);
+	}
+	break;
+	case DataPacketSlot::battleaction:
+	{
+		MultiplayerBattle::HandleBattleActionPacket(packetHeader.ownerId, packetData, byteLength);
+	}
+	break;
+	case DataPacketSlot::battleleave:
+	{
+		if (packetHeader.ownerId != 0) {
+			return;
+		}
+		MultiplayerBattle::HandleBattleLeavePacket(packetData, byteLength);
+	}
+	break;
+	case DataPacketSlot::battleatb:
+	{
+		MultiplayerBattle::HandleBattleAtbPacket(packetHeader.ownerId, packetData, byteLength);
+	}
+	break;
 	default:
-	#ifdef MULTIPLAYER_PARTIES
-		if(dataOwnerCharacter.get()) 
+		if(packetHeader.slot >= DataPacketSlot::actorinfo0 && packetHeader.slot <= DataPacketSlot::actorinfoLast)
 		{
-			if(packetHeader.slot >= DataPacketSlot::actorinfo0 && packetHeader.slot <= DataPacketSlot::actorinfoLast) 
-			{
-				int actorIndex = packetHeader.slot - DataPacketSlot::actorinfo0;
-				if(sizeof(IActorInfoPacket) != byteLength)
-					return;
-				IActorInfoPacket actorInfo;
-				memcpy(&actorInfo, packetData, sizeof(IActorInfoPacket));
-				dataOwnerCharacter->UpdateActor(&actorInfo, actorIndex);
-			}
+			int actorIndex = packetHeader.slot - DataPacketSlot::actorinfo0;
+			if(sizeof(IActorInfoPacket) != byteLength)
+				return;
+			IActorInfoPacket actorInfo;
+			memcpy(&actorInfo, packetData, sizeof(IActorInfoPacket));
+			MultiplayerParty::HandleActorInfoPacket(packetHeader.ownerId, actorIndex, actorInfo);
 		}
 		break;
-	#endif
-	break;
 	}
 }

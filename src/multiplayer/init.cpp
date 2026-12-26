@@ -222,6 +222,7 @@ void ChangeMap(int map)
 		trackerRenderer = std::make_unique<PlayerTracker>();
 	}
 	trackerRenderer->ResetLastPositions();
+	NpcSync::sendAllEventsLayers();
 }
 
 void MultiplayerUpdate() 

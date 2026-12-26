@@ -315,7 +315,7 @@ public:
 	 * while active. Not part of the save data.
 	 */
 	const CustomFrameSet& GetCustomFrames() const;
-	bool SetCustomFrames(const std::string& sheet, const std::vector<CustomFrame>& frames);
+	bool SetCustomFrames(const std::string& sheet, const std::vector<CustomFrame>& frames, bool directional = false);
 	void ClearCustomFrames();
 
 	/**

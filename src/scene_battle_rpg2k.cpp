@@ -24,6 +24,9 @@
 #include "game_battler.h"
 #include "game_system.h"
 #include "game_party.h"
+#include "game_battle.h"
+#include "multiplayer/connection.h"
+#include "multiplayer/multiplayerbattle.h"
 #include "game_enemy.h"
 #include "game_enemyparty.h"
 #include "game_message.h"
@@ -193,6 +196,59 @@ bool Scene_Battle_Rpg2k::UpdateBattleState() {
 }
 
 void Scene_Battle_Rpg2k::vUpdate() {
+	ConnectionUpdate();
+
+	if (MultiplayerBattle::IsActive()) {
+		if (MultiplayerBattle::ConsumePartyDirty()) {
+			if (status_window) {
+				status_window->Refresh();
+			}
+		}
+		for (const auto& act : MultiplayerBattle::TakeRemoteActions()) {
+			Game_Battler* source = nullptr;
+			if (act.isEnemy) {
+				const auto& enemies = Main_Data::game_enemyparty->GetEnemies();
+				if (act.actorIndex < enemies.size()) {
+					source = enemies[act.actorIndex];
+				}
+			} else if (auto* mpParty = MultiplayerBattle::GetAllyParty()) {
+				source = mpParty->GetActorByOwner(act.actorOwnerId, act.actorIndex);
+			}
+			if (source) {
+				source->SetBattleAlgorithm(MultiplayerBattle::BuildAlgorithmFromAction(act, source));
+				MultiplayerBattle::SetBattlerRngSeed(source, act.rngSeed);
+				MultiplayerBattle::SetBattlerOrderAgi(source, act.battleOrderAgi);
+				if (std::find(battle_actions.begin(), battle_actions.end(), source) == battle_actions.end()) {
+					battle_actions.push_back(source);
+				}
+			}
+		}
+
+		if (state == State_SelectActor && MultiplayerBattle::IsLocalTurnSubmitted()) {
+			if (MultiplayerBattle::IsHost()) {
+				bool needEnemyActions = false;
+				for (auto* enemy : Main_Data::game_enemyparty->GetEnemies()) {
+					if (enemy && !enemy->IsHidden() && enemy->Exists() && !enemy->GetBattleAlgorithm()) {
+						needEnemyActions = true;
+						break;
+					}
+				}
+				if (needEnemyActions) {
+					CreateEnemyActions();
+				}
+			}
+			if (MultiplayerBattle::AreAllRemoteActionsReady()) {
+				MultiplayerBattle::ResetTurnState();
+				SetState(State_Battle);
+				NextTurn();
+				CreateExecutionOrder();
+			} else {
+				Game_Battle::UpdateGraphics();
+				return;
+			}
+		}
+	}
+
 	const auto process_scene = UpdateBattleState();
 
 	while (process_scene) {
@@ -1236,6 +1292,13 @@ Scene_Battle_Rpg2k::BattleActionReturn Scene_Battle_Rpg2k::ProcessBattleActionEx
 		return BattleActionReturn::eContinue;
 	}
 
+	if (MultiplayerBattle::IsActive()) {
+		const uint32_t seed = MultiplayerBattle::ConsumeBattlerRngSeed(action->GetSource());
+		if (seed != 0) {
+			Rand::GetRNG().seed(seed);
+		}
+	}
+
 	action->Execute();
 	if (action->GetType() == Game_BattleAlgorithm::Type::Normal
 			|| action->GetType() == Game_BattleAlgorithm::Type::Skill
@@ -1740,16 +1803,53 @@ Scene_Battle_Rpg2k::BattleActionReturn Scene_Battle_Rpg2k::ProcessBattleActionFi
 }
 
 void Scene_Battle_Rpg2k::SelectNextActor(bool auto_battle) {
-	std::vector<Game_Actor*> allies = Main_Data::game_party->GetActors();
+	if (MultiplayerBattle::IsActive() && MultiplayerBattle::IsLocalTurnSubmitted()) {
+		return;
+	}
+
+	std::vector<Game_Actor*> allies = MultiplayerBattle::IsActive()
+		? MultiplayerBattle::GetAllyParty()->GetActors()
+		: Main_Data::game_party->GetActors();
+
+	while ((size_t)actor_index < allies.size() && MultiplayerBattle::IsActive() && !MultiplayerBattle::IsLocalActor(allies[actor_index])) {
+		actor_index++;
+	}
 
 	if ((size_t)actor_index == allies.size()) {
-		// All actor actions decided, player turn ends
-		SetState(State_Battle);
-		NextTurn();
+		if (!MultiplayerBattle::IsActive()) {
+			// All actor actions decided, player turn ends
+			SetState(State_Battle);
+			NextTurn();
 
-		CreateEnemyActions();
-		CreateExecutionOrder();
+			CreateEnemyActions();
+			CreateExecutionOrder();
+			return;
+		}
 
+		for (auto* actor : allies) {
+			if (!MultiplayerBattle::IsLocalActor(actor) || !actor->GetBattleAlgorithm()) {
+				continue;
+			}
+			const int32_t orderAgi = actor->GetAgi() + Rand::GetRandomNumber(0, actor->GetAgi() / 4 + 3);
+			const uint32_t rngSeed = static_cast<uint32_t>(Rand::GetRandomNumber(1, 0x7fffffff));
+			MultiplayerBattle::SetBattlerOrderAgi(actor, orderAgi);
+			MultiplayerBattle::SetBattlerRngSeed(actor, rngSeed);
+			MultiplayerBattle::SendBattlerAction(actor, orderAgi, rngSeed);
+		}
+		MultiplayerBattle::MarkLocalTurnSubmitted(true);
+		if (MultiplayerBattle::IsHost()) {
+			CreateEnemyActions();
+		}
+		if (MultiplayerBattle::AreAllRemoteActionsReady()) {
+			MultiplayerBattle::ResetTurnState();
+			SetState(State_Battle);
+			NextTurn();
+			CreateExecutionOrder();
+		} else {
+			ResetWindows(true);
+			battle_message_window->SetVisible(true);
+			battle_message_window->Push("Waiting for party...");
+		}
 		return;
 	}
 
@@ -1828,7 +1928,13 @@ void Scene_Battle_Rpg2k::SelectPreviousActor() {
 void Scene_Battle_Rpg2k::CreateExecutionOrder() {
 	// Define random Agility. Must be done outside of the sort function because of the "strict weak ordering" property, so the sort is consistent
 	for (auto battler : battle_actions) {
-		int battle_order = battler->GetAgi() + Rand::GetRandomNumber(0, battler->GetAgi() / 4 + 3);
+		int battle_order = 0;
+		int32_t synced_order = 0;
+		if (MultiplayerBattle::IsActive() && MultiplayerBattle::GetBattlerOrderAgi(battler, synced_order)) {
+			battle_order = synced_order;
+		} else {
+			battle_order = battler->GetAgi() + Rand::GetRandomNumber(0, battler->GetAgi() / 4 + 3);
+		}
 		if (battler->GetBattleAlgorithm()->GetType() == Game_BattleAlgorithm::Type::Normal && battler->HasPreemptiveAttack()) {
 			// RPG_RT sets this value
 			battle_order += 9999;
@@ -1853,6 +1959,9 @@ void Scene_Battle_Rpg2k::CreateEnemyActions() {
 	if (first_strike) {
 		return;
 	}
+	if (MultiplayerBattle::IsActive() && !MultiplayerBattle::IsHost()) {
+		return;
+	}
 
 	for (auto* enemy : Main_Data::game_enemyparty->GetEnemies()) {
 		if (enemy->IsHidden()) {
@@ -1867,6 +1976,13 @@ void Scene_Battle_Rpg2k::CreateEnemyActions() {
 			}
 		}
 		assert(enemy->GetBattleAlgorithm() != nullptr);
+		if (MultiplayerBattle::IsActive() && MultiplayerBattle::IsHost()) {
+			const int32_t orderAgi = enemy->GetAgi() + Rand::GetRandomNumber(0, enemy->GetAgi() / 4 + 3);
+			const uint32_t rngSeed = static_cast<uint32_t>(Rand::GetRandomNumber(1, 0x7fffffff));
+			MultiplayerBattle::SetBattlerOrderAgi(enemy, orderAgi);
+			MultiplayerBattle::SetBattlerRngSeed(enemy, rngSeed);
+			MultiplayerBattle::SendBattlerAction(enemy, orderAgi, rngSeed);
+		}
 		ActionSelectedCallback(enemy);
 	}
 }
