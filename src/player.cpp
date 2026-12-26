@@ -223,8 +223,6 @@ void Player::Run() {
 	reset_flag = false;
 
 	Game_Clock::ResetFrame(Game_Clock::now());
-	//Multiplayer
-	MultiplayerStart();	
 
 	// Main loop
 #if defined(USE_LIBRETRO) || defined(__EMSCRIPTEN__)

@@ -538,7 +538,9 @@ void ConnectionClose()
 	ClearPendingDataPackets();
 	#ifdef __EMSCRIPTEN__
 	#else
-	webSocketPtr->stop();
+	if (webSocketPtr) {
+		webSocketPtr->stop();
+	}
 	#endif
 }
 
