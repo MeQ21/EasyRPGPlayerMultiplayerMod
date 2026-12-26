@@ -8,6 +8,8 @@
 #include "packets/positionpacket.h"
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+#include <lcf/data.h>
+#include "async_handler.h"
 #endif
 #include "settings.h"
 #include "multiplayerstate.h"
@@ -162,8 +164,35 @@ void MultiplayerStart()
 	Output::Debug("[Multiplayer] Multiplayer started");
 }
 
+#ifdef __EMSCRIPTEN__
+namespace {
+void PreloadBattleSprites()
+{
+	static bool preloaded = false;
+	if (preloaded || lcf::Data::animations.empty()) {
+		return;
+	}
+	preloaded = true;
+
+	for (const auto& anim : lcf::Data::animations) {
+		if (anim.animation_name.empty()) {
+			continue;
+		}
+		const char* folder = anim.large ? "Battle2" : "Battle";
+		FileRequestAsync* request = AsyncHandler::RequestFile(folder, anim.animation_name);
+		if (request) {
+			request->Start();
+		}
+	}
+}
+}
+#endif
+
 void ChangeMap(int map) 
 {
+#ifdef __EMSCRIPTEN__
+	PreloadBattleSprites();
+#endif
 	OPositionPacket positionPacket(
 		Main_Data::game_player->GetX(), 
 		Main_Data::game_player->GetY(), 
