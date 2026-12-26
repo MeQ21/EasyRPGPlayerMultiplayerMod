@@ -397,7 +397,6 @@ void ConnectionUpdate()
 					ChangeMap(getCurrentMapId());
 				}
 				sendAllSettings();
-				NpcSync::sendAllEventsLayers();
 				sendConnectionNotification();
 				sentInitialState = true;
 			}
