@@ -26,6 +26,7 @@
 #include "game_system.h"
 #include "input.h"
 #include "main_data.h"
+#include "map_data.h"
 #include "output.h"
 #include "plane.h"
 #include "point.h"
@@ -374,6 +375,16 @@ void MapView::InitializeMap() {
 	upper_tiles->SetPassable(Game_Map::GetPassagesUp());
 	lower_tiles->SetMapData(Game_Map::GetMapDataDown());
 	upper_tiles->SetMapData(Game_Map::GetMapDataUp());
+	// Animated tiles are the autotiles (water) and the C block of the chipset
+	has_animated_tiles = false;
+	for (const auto* layer : { &Game_Map::GetMapDataDown(), &Game_Map::GetMapDataUp() }) {
+		for (const auto id : *layer) {
+			if (id < BLOCK_D) {
+				has_animated_tiles = true;
+				break;
+			}
+		}
+	}
 
 	cursor_x = Main_Data::game_player->GetX();
 	cursor_y = Main_Data::game_player->GetY();
@@ -990,6 +1001,7 @@ void MapView::RedrawMap() {
 	if (!map_sprite || !map_above_sprite || !lower_tiles || !upper_tiles) {
 		return;
 	}
+	drawn_animation_frame = GetTileAnimationFrame();
 
 	const int width = GetViewportWidth();
 	const int height = GetViewportHeight();
@@ -1112,8 +1124,24 @@ void MapView::SetZoom(double new_zoom) {
 	RedrawMap();
 }
 
+int MapView::GetTileAnimationFrame() const {
+	// Same steps as TilemapLayer::Draw: C tiles every 6 frames, autotiles by the map's speed
+	const auto frames = Main_Data::game_system ? static_cast<uint32_t>(Main_Data::game_system->GetFrameCounter()) : 0u;
+	const int speed = std::max(1, Game_Map::GetAnimationSpeed());
+	return static_cast<int>(((frames / 6) % 4) * 1000 + (frames / speed) % 12);
+}
+
 void MapView::Update() {
 	UpdateInput();
+	// Animated tiles keep moving while the map is open, like in the game. Redrawn
+	// only when their frame changes, and not when zoomed out so far that a tile is
+	// a few pixels and the animation can't be seen.
+	if (has_animated_tiles && zoom * TILE_SIZE >= 4.0) {
+		const int frame = GetTileAnimationFrame();
+		if (frame != drawn_animation_frame) {
+			RedrawMap();
+		}
+	}
 	// After the input, so the characters and markers move together with the map
 	UpdateMarkers();
 }
@@ -1387,13 +1415,41 @@ void MapView::UpdatePathLine() {
 	const bool loop_y = Game_Map::LoopVertical();
 	std::vector<std::array<int, 4>> lines;
 	lines.reserve(path.segments.size());
+	// One connected line from the hero: each step starts where the previous one
+	// ended. Placing every step on its own nearest copy of a looping map split
+	// the path into pieces on different copies.
+	bool have_previous = false;
+	int previous_tile_x = 0;
+	int previous_tile_y = 0;
+	double previous_x = 0;
+	double previous_y = 0;
 	for (const auto& segment : path.segments) {
-		int x0 = 0;
-		int y0 = 0;
-		ToScreen(segment[0] * TILE_SIZE + TILE_SIZE / 2.0, segment[1] * TILE_SIZE + TILE_SIZE / 2.0, 1 << 20, x0, y0);
+		// Kept fractional while chaining, so long paths don't drift from rounding
+		double start_x = 0;
+		double start_y = 0;
+		if (have_previous && segment[0] == previous_tile_x && segment[1] == previous_tile_y) {
+			start_x = previous_x;
+			start_y = previous_y;
+		} else {
+			// Start of the path (the hero's tile), or after a teleport within the map
+			int sx = 0;
+			int sy = 0;
+			ToScreen(segment[0] * TILE_SIZE + TILE_SIZE / 2.0, segment[1] * TILE_SIZE + TILE_SIZE / 2.0, 1 << 20, sx, sy);
+			start_x = sx;
+			start_y = sy;
+		}
 		// The next tile may be across the edge of a looping map: step to it, don't jump
-		const int x1 = x0 + static_cast<int>(std::lround(WrappedOffset(segment[0], segment[2], map_width, loop_x) * TILE_SIZE * zoom));
-		const int y1 = y0 + static_cast<int>(std::lround(WrappedOffset(segment[1], segment[3], map_height, loop_y) * TILE_SIZE * zoom));
+		const double end_x = start_x + WrappedOffset(segment[0], segment[2], map_width, loop_x) * TILE_SIZE * zoom;
+		const double end_y = start_y + WrappedOffset(segment[1], segment[3], map_height, loop_y) * TILE_SIZE * zoom;
+		have_previous = true;
+		previous_tile_x = segment[2];
+		previous_tile_y = segment[3];
+		previous_x = end_x;
+		previous_y = end_y;
+		const int x0 = static_cast<int>(std::lround(start_x));
+		const int y0 = static_cast<int>(std::lround(start_y));
+		const int x1 = static_cast<int>(std::lround(end_x));
+		const int y1 = static_cast<int>(std::lround(end_y));
 		if (std::max(x0, x1) < -2 || std::min(x0, x1) > width + 2 || std::max(y0, y1) < -2 || std::min(y0, y1) > height + 2) {
 			continue;
 		}

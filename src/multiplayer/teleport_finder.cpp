@@ -1207,14 +1207,38 @@ bool RenderTeleportPath() {
 	const int player_screen_x = player->GetScreenX();
 	const int player_screen_y = player->GetScreenY(false);
 	const auto for_each_segment = [&](auto&& draw_segment) {
+		// On looping maps every tile exists on several copies of the map. The path
+		// is drawn as one connected line: each step starts where the previous one
+		// ended and goes to the copy of the next tile next to it. Placing both ends
+		// of a step separately near the player put them on different copies once
+		// the path was more than half a map away, drawing lines across the screen.
+		bool have_previous = false;
+		int previous_tile_x = 0;
+		int previous_tile_y = 0;
+		int previous_x = 0;
+		int previous_y = 0;
 		return VisitTeleportPathSegments(*player,
 			[&](int from_x, int from_y, int to_x, int to_y,
 				bool start_continues, bool end_continues) {
-				const int x0 = GetPathScreenX(from_x, player_screen_x) + kPathBitmapMargin;
-				const int y0 = GetPathScreenY(from_y, player_screen_y) + kPathBitmapMargin;
-				const int x1 = GetPathScreenX(to_x, player_screen_x) + kPathBitmapMargin;
-				const int y1 = GetPathScreenY(to_y, player_screen_y) + kPathBitmapMargin;
-				draw_segment(x0, y0, x1, y1, start_continues, end_continues);
+				int x0;
+				int y0;
+				if (have_previous && from_x == previous_tile_x && from_y == previous_tile_y) {
+					x0 = previous_x;
+					y0 = previous_y;
+				} else {
+					// Start of the path, or after a teleport within the map
+					x0 = GetPathScreenX(from_x, player_screen_x);
+					y0 = GetPathScreenY(from_y, player_screen_y);
+				}
+				const int x1 = GetPathScreenX(to_x, x0);
+				const int y1 = GetPathScreenY(to_y, y0);
+				have_previous = true;
+				previous_tile_x = to_x;
+				previous_tile_y = to_y;
+				previous_x = x1;
+				previous_y = y1;
+				draw_segment(x0 + kPathBitmapMargin, y0 + kPathBitmapMargin,
+					x1 + kPathBitmapMargin, y1 + kPathBitmapMargin, start_continues, end_continues);
 			});
 	};
 	if (!for_each_segment([&](int x0, int y0, int x1, int y1, bool start_continues, bool end_continues) {

@@ -154,6 +154,12 @@ private:
 	Scene_Map& map_scene;
 	std::unique_ptr<TilemapLayer> lower_tiles;
 	std::unique_ptr<TilemapLayer> upper_tiles;
+	/** The map has animated tiles (water, animated chipset tiles) */
+	bool has_animated_tiles = false;
+	/** Tile animation frame the map was last drawn with */
+	int drawn_animation_frame = -1;
+	/** Current tile animation frame, as the game's tilemap computes it */
+	int GetTileAnimationFrame() const;
 	std::unique_ptr<Sprite> map_sprite;
 	std::unique_ptr<Sprite> map_above_sprite;
 	std::unique_ptr<Sprite> cursor_sprite;
