@@ -37,6 +37,7 @@
 #include "feature.h"
 
 #include "multiplayer/settings_scene.h"
+#include "multiplayer/multiplayerparty.h"
 #include "scene_map.h"
 
 constexpr int menu_command_width = 88;
@@ -289,25 +290,37 @@ void Scene_Menu::UpdateActorSelection() {
 		menustatus_window->SetActive(false);
 		menustatus_window->SetIndex(-1);
 	} else if (Input::IsTriggered(Input::DECISION)) {
+		const int local_count = static_cast<int>(Main_Data::game_party->GetActors().size());
+		const int selected_idx = menustatus_window->GetIndex();
+		const bool is_remote_actor = selected_idx >= local_count;
+
 		switch (command_options[command_window->GetIndex()]) {
 		case Skill:
-			if (!menustatus_window->GetActor()->CanAct()) {
+			if (is_remote_actor || !menustatus_window->GetActor()->CanAct()) {
 				Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Buzzer));
 				return;
 			}
 			Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Decision));
-			Scene::Push(std::make_shared<Scene_Skill>(Main_Data::game_party->GetActors(), menustatus_window->GetIndex()));
+			Scene::Push(std::make_shared<Scene_Skill>(Main_Data::game_party->GetActors(), selected_idx));
 			break;
 		case Equipment:
+			if (is_remote_actor) {
+				Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Buzzer));
+				return;
+			}
 			Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Decision));
-			Scene::Push(std::make_shared<Scene_Equip>(Main_Data::game_party->GetActors(), menustatus_window->GetIndex()));
+			Scene::Push(std::make_shared<Scene_Equip>(Main_Data::game_party->GetActors(), selected_idx));
 			break;
 		case Status:
 			Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Decision));
-			Scene::Push(std::make_shared<Scene_Status>(Main_Data::game_party->GetActors(), menustatus_window->GetIndex()));
+			Scene::Push(std::make_shared<Scene_Status>(MultiplayerParty::GetCombinedPartyActors(), selected_idx));
 			break;
 		case Row:
 		{
+			if (is_remote_actor) {
+				Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Buzzer));
+				return;
+			}
 			Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Decision));
 			// Don't allow entire party in the back row.
 			const auto& actors = Main_Data::game_party->GetActors();
@@ -317,7 +330,7 @@ void Scene_Menu::UpdateActorSelection() {
 					++num_in_back;
 				}
 			}
-			Game_Actor* actor = actors[menustatus_window->GetIndex()];
+			Game_Actor* actor = actors[selected_idx];
 			if (actor->GetBattleRow() == Game_Actor::RowType::RowType_front) {
 				if (num_in_back < int(actors.size() - 1)) {
 					actor->SetBattleRow(Game_Actor::RowType::RowType_back);

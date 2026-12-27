@@ -151,8 +151,16 @@ void UpdateOwnTextBubbles()
 	}
 }
 
+namespace {
+bool multiplayerStarted = false;
+}
+
 void MultiplayerStart()
 {
+	if (multiplayerStarted) {
+		return;
+	}
+	multiplayerStarted = true;
 	Output::Debug("[Multiplayer] Multiplayer start");
 	Settings::LoadAll();
 	Settings::SyncLanguage();
@@ -190,6 +198,7 @@ void PreloadBattleSprites()
 
 void ChangeMap(int map) 
 {
+	MultiplayerStart();
 #ifdef __EMSCRIPTEN__
 	PreloadBattleSprites();
 #endif
@@ -213,6 +222,7 @@ void ChangeMap(int map)
 		trackerRenderer = std::make_unique<PlayerTracker>();
 	}
 	trackerRenderer->ResetLastPositions();
+	NpcSync::sendAllEventsLayers();
 }
 
 void MultiplayerUpdate() 
@@ -236,4 +246,5 @@ void MultiplayerUpdate()
 void MultiplayerClose() 
 {
 	ConnectionClose();
+	multiplayerStarted = false;
 }

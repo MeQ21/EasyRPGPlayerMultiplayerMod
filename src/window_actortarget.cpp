@@ -21,7 +21,7 @@
 #include "game_party.h"
 #include "bitmap.h"
 #include "player.h"
-#include "multiplayer/multiplayercharacter.h"
+#include "multiplayer/multiplayerparty.h"
 
 Window_ActorTarget::Window_ActorTarget(int ix, int iy, int iwidth, int iheight) :
 	Window_Selectable(ix, iy, iwidth, iheight) {
@@ -32,13 +32,21 @@ Window_ActorTarget::Window_ActorTarget(int ix, int iy, int iwidth, int iheight) 
 }
 
 void Window_ActorTarget::Refresh() {
-	contents->Clear();
+	std::vector<Game_Actor*> actors = MultiplayerParty::GetCombinedPartyActors();
+	item_max = static_cast<int>(actors.size());
 
-	item_max = Main_Data::game_party->GetActors().size();
+	const int content_width = width - 16;
+	const int min_height = height - 16;
+	const int needed_height = item_max > 0 ? (item_max * 58 - 10) : 0;
+	const int content_height = std::max(min_height, needed_height);
+	if (!contents || contents->GetWidth() != content_width || contents->GetHeight() != content_height) {
+		SetContents(Bitmap::Create(content_width, content_height));
+	}
+	contents->Clear();
 
 	int y = 0;
 	for (int i = 0; i < item_max; ++i) {
-		const Game_Actor& actor = *(Main_Data::game_party->GetActors()[i]);
+		const Game_Actor& actor = *actors[i];
 
 		DrawActorFace(actor, 0, i * 48 + y);
 		DrawActorName(actor, 48 + 8, i * 48 + 2 + y);
@@ -51,24 +59,6 @@ void Window_ActorTarget::Refresh() {
 
 		y += 10;
 	}
-
-	//Multiplayer actor targets
-	//This will draw players in your multiplayer party and theirs party characters
-	#ifdef MULTIPLAYER_PARTIES
-	for (int i = 0; i < item_max; ++i) {
-		const Game_Actor& actor = *(MultiplayerCharacter::GetAllParties()[i]);//*(Main_Data::game_party->GetActors()[i]);
-		DrawActorFace(actor, 0, i * 48 + y);
-		DrawActorName(actor, 48 + 8, i * 48 + 2 + y);
-		DrawActorLevel(actor, 48 + 8, i * 48 + 2 + 16 + y);
-		DrawActorState(actor, 48 + 8, i * 48 + 2 + 16 + 16 + y);
-		int digits = (actor.MaxHpValue() >= 1000 || actor.MaxSpValue() >= 1000) ? 4 : 3;
-		int x_offset = 48 + 8 + 46 + (digits == 3 ? 12 : 0);
-		DrawActorHp(actor, x_offset, i * 48 + 2 + 16 + y, digits);
-		DrawActorSp(actor, x_offset, i * 48 + 2 + 16 + 16 + y, digits);
-
-		y += 10;
-	}
-	#endif
 }
 
 void Window_ActorTarget::UpdateCursorRect() {
@@ -90,5 +80,9 @@ Game_Actor* Window_ActorTarget::GetActor() {
 		return nullptr;
 	}
 
-	return &(*Main_Data::game_party)[ind];
+	auto actors = MultiplayerParty::GetCombinedPartyActors();
+	if (ind < 0 || ind >= static_cast<int>(actors.size())) {
+		return nullptr;
+	}
+	return actors[ind];
 }
