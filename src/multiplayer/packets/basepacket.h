@@ -10,7 +10,9 @@ struct IPacketType
 		inmap,
 		disconnect,
 		mdata,
-		id
+		id,
+		// Data packets with shorter labels (varints), sent to games that connect with ?proto=2
+		mdataCompact
 	};
 };
 

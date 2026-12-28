@@ -11,6 +11,8 @@ struct OChatMsgPacket : ODataPacket
 	char nametag[max_nametag_byte_length];
 	char message[max_chat_message_length];
 	OChatMsgPacket(const std::string& message, const std::string& nametag, unsigned char flags);
+	// Bytes to send: the header, the nametag, and only the used part of the message
+	unsigned int ByteLength() const;
 };
 
 

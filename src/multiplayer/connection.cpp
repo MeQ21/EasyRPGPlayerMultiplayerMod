@@ -211,6 +211,20 @@ namespace
 		const unsigned char* payload;
 	};
 
+	void DispatchServerDataRecords(const IDataPacket& commonHeader, const std::vector<ServerDataRecord>& records)
+	{
+		for (const ServerDataRecord& record : records) {
+			IDataPacket header = commonHeader;
+			header.slot = record.slot;
+			std::vector<unsigned char> packet(sizeof(IDataPacket) + record.payloadLength);
+			std::memcpy(packet.data(), &header, sizeof(header));
+			if (record.payloadLength > 0) {
+				std::memcpy(packet.data() + sizeof(header), record.payload, record.payloadLength);
+			}
+			HandleDataPacket(packet.data(), static_cast<int>(packet.size()));
+		}
+	}
+
 	void HandleServerDataBatch(const unsigned char* data, unsigned int byteLength)
 	{
 		constexpr size_t commonHeaderSize = sizeof(IDataPacket) - sizeof(unsigned short);
@@ -258,16 +272,74 @@ namespace
 			return;
 		}
 
-		for (const ServerDataRecord& record : records) {
-			IDataPacket header = commonHeader;
-			header.slot = record.slot;
-			std::vector<unsigned char> packet(sizeof(IDataPacket) + record.payloadLength);
-			std::memcpy(packet.data(), &header, sizeof(header));
-			if (record.payloadLength > 0) {
-				std::memcpy(packet.data() + sizeof(header), record.payload, record.payloadLength);
+		DispatchServerDataRecords(commonHeader, records);
+	}
+
+	// Unsigned LEB128: 7 bits per byte, the high bit set on every byte but the last
+	bool ReadVarint(const unsigned char* data, size_t byteLength, size_t& offset, uint32_t& value)
+	{
+		value = 0;
+		for (unsigned int shift = 0; shift < 32; shift += 7) {
+			if (offset >= byteLength) {
+				return false;
 			}
-			HandleDataPacket(packet.data(), static_cast<int>(packet.size()));
+			const unsigned char byte = data[offset++];
+			value |= static_cast<uint32_t>(byte & 0x7f) << shift;
+			if ((byte & 0x80) == 0) {
+				return true;
+			}
 		}
+		return false;
+	}
+
+	// Same records as HandleServerDataBatch with shorter labels: type u8, scope u8, owner u64,
+	// room varint, count varint, then per record slot varint, length varint, data
+	void HandleServerCompactDataBatch(const unsigned char* data, unsigned int byteLength)
+	{
+		constexpr size_t ownerEnd = 2 + sizeof(uint64_t);
+		if (byteLength < ownerEnd || byteLength > maxBatchBytes) {
+			Output::Debug("[Multiplayer] Rejected compact multiplayer data batch with invalid header");
+			return;
+		}
+		IDataPacket commonHeader{};
+		commonHeader.type = IPacketType::mdata;
+		commonHeader.scope = data[1];
+		commonHeader.ownerId = ReadUint64LE(data + 2);
+		size_t offset = ownerEnd;
+		uint32_t mapId = 0;
+		uint32_t count = 0;
+		if (!ReadVarint(data, byteLength, offset, mapId) || !ReadVarint(data, byteLength, offset, count)
+				|| count == 0 || count > maxBatchRecords) {
+			Output::Debug("[Multiplayer] Rejected compact multiplayer data batch with invalid header");
+			return;
+		}
+		commonHeader.mapId = mapId;
+
+		std::vector<ServerDataRecord> records;
+		records.reserve(count);
+		for (uint32_t i = 0; i < count; ++i) {
+			uint32_t slot = 0;
+			uint32_t payloadLength = 0;
+			if (!ReadVarint(data, byteLength, offset, slot) || !ReadVarint(data, byteLength, offset, payloadLength)
+					|| slot > std::numeric_limits<unsigned short>::max()
+					|| payloadLength > std::numeric_limits<unsigned short>::max()
+					|| payloadLength > byteLength - offset) {
+				Output::Debug("[Multiplayer] Rejected compact multiplayer data batch record");
+				return;
+			}
+			ServerDataRecord record;
+			record.slot = static_cast<unsigned short>(slot);
+			record.payloadLength = static_cast<unsigned short>(payloadLength);
+			record.payload = data + offset;
+			offset += payloadLength;
+			records.push_back(record);
+		}
+		if (offset != byteLength) {
+			Output::Debug("[Multiplayer] Rejected compact multiplayer data batch with trailing bytes");
+			return;
+		}
+
+		DispatchServerDataRecords(commonHeader, records);
 	}
 }
 
@@ -286,7 +358,8 @@ void Connect(std::string url, std::string game, Credentials credentials)
 {
 	ClearPendingDataPackets();
 	g_credentials = credentials;
-	std::string connectionURL = url + "?game=" + game;
+	// proto=2: this game reads the compact data packets and chat messages of any length
+	std::string connectionURL = url + "?game=" + game + "&proto=2";
 	#ifdef __EMSCRIPTEN__
 	if (emsocket != 0) {
 		emscripten_websocket_deinitialize();
@@ -536,6 +609,12 @@ void onMessage(unsigned char* data, unsigned int byteLength)
 	case IPacketType::mdata:
 	{
 		HandleServerDataBatch(data, byteLength);
+	}
+	break;
+
+	case IPacketType::mdataCompact:
+	{
+		HandleServerCompactDataBatch(data, byteLength);
 	}
 	break;
 	

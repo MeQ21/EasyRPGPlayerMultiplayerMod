@@ -1282,8 +1282,8 @@ bool Game_Player::Move(int dir) {
 	if(oldX != GetX() || oldY != GetY()) 
 	{
 		const int covered = NpcSync::isCoveredAt(Main_Data::game_player->GetX(), Main_Data::game_player->GetY()) ? 1 : 0;
+		// The server also takes the location for friend teleports from this packet
 		sendPacket(OPositionPacket(GetX(), GetY(), covered, GetFacing(), GetTransparency()));
-		sendFriendLocation();
 	}
 	//
 	return true;

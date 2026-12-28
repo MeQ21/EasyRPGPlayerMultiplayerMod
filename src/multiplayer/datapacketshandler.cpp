@@ -333,10 +333,13 @@ void HandleDataPacket(unsigned char* packetData, int byteLength)
 
 	case DataPacketSlot::chatmsg:
 	{
-		if(sizeof(IChatMsgPacket) != byteLength)
+		// The message part is sent only as long as the text (servers with the compact protocol)
+		constexpr int minChatBytes = sizeof(IDataPacket) + max_nametag_byte_length;
+		if(byteLength < minChatBytes || byteLength > static_cast<int>(sizeof(IChatMsgPacket)))
 			return;
 		IChatMsgPacket msg;
-		memcpy(&msg, packetData, sizeof(IChatMsgPacket));
+		memset(&msg, 0, sizeof(IChatMsgPacket));
+		memcpy(&msg, packetData, byteLength);
 		msg.nametag[max_nametag_byte_length - 1] = 0;
 		msg.message[max_chat_message_length - 1] = 0;
 		if(msg.ownerId == 0) 

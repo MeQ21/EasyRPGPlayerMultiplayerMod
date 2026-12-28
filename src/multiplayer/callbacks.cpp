@@ -52,7 +52,7 @@ void sendChatMessage(const std::string& text, const std::string nametag, bool is
 	if(text.length() > max_chat_message_length - 1) return;
 	unsigned char flags = isGlobal ? DataPacketFlag::broadcastForGame : DataPacketFlag::broadcastForMap;
 	OChatMsgPacket chatPacket(text, nametag, flags);
-    sendMessage((unsigned char*)&chatPacket, sizeof(chatPacket));
+    sendMessage((unsigned char*)&chatPacket, chatPacket.ByteLength());
 	CancelOwnTyping();
 	const bool isCommandPayload = (text.rfind("[pm", 0) == 0) || (text.rfind("[party]", 0) == 0);
 	if(Settings::chatBubbles && !isCommandPayload) CreateOwnTextBubble(text);

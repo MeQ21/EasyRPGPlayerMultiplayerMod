@@ -984,11 +984,11 @@ namespace {
 			if (utf8text.empty()) return;
 			// Global chat
 			OChatMsgPacket msgPacket(utf8text, getClientUsername(), DataPacketFlag::broadcastForGame);
-			sendMessage((unsigned char*)&msgPacket, sizeof(msgPacket));
+			sendMessage((unsigned char*)&msgPacket, msgPacket.ByteLength());
 		} else {
 			// Local chat
 			OChatMsgPacket msgPacket(utf8text, getClientUsername(), DataPacketFlag::broadcastForMap);
-			sendMessage((unsigned char*)&msgPacket, sizeof(msgPacket));
+			sendMessage((unsigned char*)&msgPacket, msgPacket.ByteLength());
 		}
 		chatBox->getTypeBox().clearText();
 	}
