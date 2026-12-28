@@ -61,7 +61,9 @@ TypingBubble::TypingBubble(const Game_Character* character)
 	}
 	BitmapRef system = nullptr;
 	if (const auto* mpChar = dynamic_cast<const MultiplayerCharacter*>(character)) {
-		system = Cache::System(mpChar->GetSystem());
+		if (mpChar->IsSystemGraphicReady() && !mpChar->GetSystem().empty()) {
+			system = Cache::System(mpChar->GetSystem());
+		}
 	}
 	if (!system) {
 		system = Cache::SystemOrBlack();

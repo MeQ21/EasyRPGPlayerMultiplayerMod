@@ -155,6 +155,11 @@ namespace {
 bool multiplayerStarted = false;
 }
 
+bool IsMultiplayerStarted()
+{
+	return multiplayerStarted;
+}
+
 void MultiplayerStart()
 {
 	if (multiplayerStarted) {

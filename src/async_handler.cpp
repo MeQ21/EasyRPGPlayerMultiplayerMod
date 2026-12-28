@@ -15,13 +15,15 @@
  * along with EasyRPG Player. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <map>
 
+#include <lcf/reader_util.h>
+
 #ifdef __EMSCRIPTEN__
 #  include <emscripten.h>
-#  include <lcf/reader_util.h>
 #  include <nlohmann/json.hpp>
    using json = nlohmann::json;
 #endif
@@ -44,10 +46,17 @@
 namespace {
 	std::unordered_map<std::string, FileRequestAsync> async_requests;
 	std::unordered_map<std::string, std::string> file_mapping;
+	std::unordered_map<std::string, std::vector<std::string>> id_to_resource;
+	std::unordered_map<std::string, std::unordered_map<std::string, uint16_t>> resource_to_id;
 	int next_id = 0;
 #ifdef __EMSCRIPTEN__
 	int index_version = 1;
 #endif
+
+	std::string NormalizeResourcePart(std::string_view part) {
+		std::string norm = lcf::ReaderUtil::Normalize(part);
+		return FileFinder::MakeCanonical(norm, 1);
+	}
 
 	FileRequestAsync* GetRequest(const std::string& path) {
 		auto it = async_requests.find(path);
@@ -207,10 +216,83 @@ void AsyncHandler::CreateRequestMapping(const std::string& file) {
 			}
 		}
 	}
+
+	BuildResourceIndex(file_mapping);
 #else
 	// no-op
 	(void)file;
 #endif
+}
+
+void AsyncHandler::BuildResourceIndex(const std::unordered_map<std::string, std::string>& mapping) {
+	id_to_resource.clear();
+	resource_to_id.clear();
+
+	std::map<std::string, std::vector<std::string>> grouped;
+	for (const auto& entry : mapping) {
+		std::string norm_key = NormalizeResourcePart(entry.first);
+		auto slash = norm_key.find('/');
+		std::string category;
+		std::string rel_key;
+		if (slash != std::string::npos) {
+			category = norm_key.substr(0, slash);
+			rel_key = norm_key.substr(slash + 1);
+		} else {
+			rel_key = std::move(norm_key);
+		}
+		if (!rel_key.empty()) {
+			grouped[std::move(category)].push_back(std::move(rel_key));
+		}
+	}
+
+	for (auto& group : grouped) {
+		auto& names = group.second;
+		std::sort(names.begin(), names.end());
+		names.erase(std::unique(names.begin(), names.end()), names.end());
+		if (names.size() > 0xFFFF) {
+			Output::Warning("AsyncHandler: category '{}' has {} entries, truncating to 65535", group.first, names.size());
+			names.resize(0xFFFF);
+		}
+		auto& to_id = resource_to_id[group.first];
+		to_id.reserve(names.size());
+		for (size_t i = 0; i < names.size(); ++i) {
+			to_id[names[i]] = static_cast<uint16_t>(i + 1);
+		}
+		id_to_resource[group.first] = std::move(names);
+	}
+}
+
+uint16_t AsyncHandler::GetResourceId(std::string_view category, std::string_view name) {
+	if (name.empty()) {
+		return 0;
+	}
+	std::string norm_cat = NormalizeResourcePart(category);
+	auto cat_it = resource_to_id.find(norm_cat);
+	if (cat_it == resource_to_id.end()) {
+		return 0;
+	}
+	std::string norm_name = NormalizeResourcePart(name);
+	auto it = cat_it->second.find(norm_name);
+	if (it == cat_it->second.end()) {
+		return 0;
+	}
+	return it->second;
+}
+
+std::string AsyncHandler::GetResourceName(std::string_view category, uint16_t id) {
+	if (id == 0) {
+		return {};
+	}
+	std::string norm_cat = NormalizeResourcePart(category);
+	auto cat_it = id_to_resource.find(norm_cat);
+	if (cat_it == id_to_resource.end()) {
+		return {};
+	}
+	const size_t idx = static_cast<size_t>(id - 1);
+	if (idx >= cat_it->second.size()) {
+		return {};
+	}
+	return cat_it->second[idx];
 }
 
 void AsyncHandler::ClearRequests() {

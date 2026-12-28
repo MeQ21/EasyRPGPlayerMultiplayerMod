@@ -110,7 +110,8 @@ void MultiplayerCharacter::Update()
 			DrawableMgr::SetLocalList(&scene_map->GetDrawableList());
 			this->nametag_sprite = std::make_unique<Nametags::NametagSprite>();
 			DrawableMgr::SetLocalList(old_list);
-			Nametags::UpdateNametagBitmap(*this->nametag_sprite, this->nametag, this->systemname, this);
+			Nametags::UpdateNametagBitmap(*this->nametag_sprite, this->nametag,
+				this->system_graphic_ready ? this->systemname : std::string(), this);
 		}
 	}
 
@@ -355,6 +356,7 @@ MultiplayerCharacter::~MultiplayerCharacter()
 void MultiplayerCharacter::OnSystemGraphicReady(FileRequestResult* result) 
 {
 	if (result && result->success) {
+		system_graphic_ready = true;
 		Nametags::UpdateNametagBitmap(*this->nametag_sprite, this->nametag, this->systemname, this);
 		UpdateOffscreenArrowBitmap();
 	}
@@ -365,7 +367,10 @@ void MultiplayerCharacter::UpdateOffscreenArrowBitmap()
 	if (!this->offscreen_arrow_sprite) {
 		return;
 	}
-	BitmapRef system = Cache::System(this->systemname);
+	BitmapRef system;
+	if (this->system_graphic_ready && !this->systemname.empty()) {
+		system = Cache::System(this->systemname);
+	}
 	if (!system) {
 		system = Cache::SystemOrBlack();
 	}
@@ -449,13 +454,17 @@ void MultiplayerCharacter::SetSystem(const std::string& newsystem)
 	if (this->systemname != newsystem) {
 		this->systemname = newsystem;
 		if (!this->systemname.empty()) {
+			system_graphic_ready = false;
 			FileRequestAsync* request = AsyncHandler::RequestFile("System", this->systemname);
 			request->SetGraphicFile(true);
 			system_request_id = request->Bind(&MultiplayerCharacter::OnSystemGraphicReady, this);
 			request->Start();
+		} else {
+			system_graphic_ready = true;
+			Nametags::UpdateNametagBitmap(*this->nametag_sprite, this->nametag,
+				this->system_graphic_ready ? this->systemname : std::string(), this);
+			UpdateOffscreenArrowBitmap();
 		}
-		Nametags::UpdateNametagBitmap(*this->nametag_sprite, this->nametag, this->systemname, this);
-		UpdateOffscreenArrowBitmap();
 	}
 }
 
@@ -463,7 +472,8 @@ void MultiplayerCharacter::SetNametag(const std::string& newnametag)
 {
 	if (this->nametag != newnametag) {
 		this->nametag = newnametag;
-		Nametags::UpdateNametagBitmap(*this->nametag_sprite, this->nametag, this->systemname, this);
+		Nametags::UpdateNametagBitmap(*this->nametag_sprite, this->nametag,
+			this->system_graphic_ready ? this->systemname : std::string(), this);
 	}
 }
 
@@ -476,7 +486,6 @@ void MultiplayerCharacter::MakeCharacter(uint64_t id)
 Drawable::Z_t MultiplayerCharacter::GetScreenZ(int x_offset, int y_offset) const
 {
 	const Drawable::Z_t z = Game_Character::GetScreenZ(x_offset, y_offset + 1);
-	Output::Debug("z {}, cover {}", z, coverState);
 	if (coverState > 0) {
 		// Above "above hero" events, below flying ones. Players still sort by y.
 		return (z & ((1ULL << z_offset) - 1)) + Priority_EventsAbove + (1ULL << (z_offset - 1));
@@ -618,8 +627,8 @@ void MultiplayerCharacter::UpdateActor(IActorInfoPacket* packet, int actorIndex)
 	actor.SetSp(packet->currentSp);
 	actor.SetName(std::string(packet->name));
 	actor.SetTitle(std::string(packet->title));
-	actor.SetSprite(std::string(packet->spriteName), (int)packet->spriteId, false);
-	actor.SetFace(std::string(packet->faceName), (int)packet->faceId);
+	actor.SetSprite(AsyncHandler::GetResourceName("charset", packet->spriteResourceId), (int)packet->spriteId, false);
+	actor.SetFace(AsyncHandler::GetResourceName("faceset", packet->faceResourceId), (int)packet->faceId);
 	actor.SetLevel(packet->level);
 }
 

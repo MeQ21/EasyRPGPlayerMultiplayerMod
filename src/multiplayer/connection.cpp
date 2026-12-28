@@ -349,9 +349,16 @@ void Connect(std::string url, std::string game, Credentials credentials)
 int reconnectTimeout = 200;
 const int sendStateTimeout = 60;
 int sendStateTimeoutCounter = sendStateTimeout;
+#ifdef __EMSCRIPTEN__
+bool wasConnected = false;
+bool sentInitialState = false;
+#endif
 
 void ConnectionUpdate() 
 {
+	if (!IsMultiplayerStarted()) {
+		return;
+	}
 	#ifndef __EMSCRIPTEN__
 	while (true) 
 	{
@@ -371,8 +378,6 @@ void ConnectionUpdate()
 	}
 	#else
 	unsigned short readyState = 0;
-	static bool wasConnected = false;
-	static bool sentInitialState = false;
 
 	if (emsocket != 0 &&
 		emscripten_websocket_get_ready_state(emsocket, &readyState)
@@ -435,6 +440,9 @@ void FlushMessages()
 
 void sendMessage(unsigned char* data, unsigned int byteLength) 
 {
+	if (!IsMultiplayerStarted()) {
+		return;
+	}
 	if (!data || byteLength == 0) {
 		Output::Debug("[Multiplayer] Rejected empty multiplayer outgoing packet");
 		return;
@@ -546,6 +554,13 @@ void ConnectionClose()
 {
 	ClearPendingDataPackets();
 	#ifdef __EMSCRIPTEN__
+	if (emsocket != 0) {
+		emscripten_websocket_deinitialize();
+		emsocket = 0;
+	}
+	wasConnected = false;
+	sentInitialState = false;
+	reconnectTimeout = 200;
 	#else
 	if (webSocketPtr) {
 		webSocketPtr->stop();

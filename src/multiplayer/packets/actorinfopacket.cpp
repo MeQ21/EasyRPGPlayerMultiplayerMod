@@ -1,4 +1,5 @@
 #include "actorinfopacket.h"
+#include "../../async_handler.h"
 #include <lcf/rpg/class.h>
 #include <algorithm>
 #include <cstring>
@@ -48,8 +49,8 @@ OActorInfoPacket::OActorInfoPacket(Game_Actor* actor, int partyIndex)
 	}
 	this->statesCount = count;
 
+	this->spriteResourceId = AsyncHandler::GetResourceId("charset", actor->GetSpriteName());
+	this->faceResourceId = AsyncHandler::GetResourceId("faceset", actor->GetFaceName());
 	CopyCString(title, actor_title_max_length, actor->GetTitle());
-	CopyCString(faceName, actor_face_name_max_length, actor->GetFaceName());
-	CopyCString(spriteName, actor_sprite_name_max_length, actor->GetSpriteName());
 	CopyCString(name, actor_name_max_length, actor->GetName());
 }

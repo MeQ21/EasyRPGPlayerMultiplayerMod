@@ -7,6 +7,7 @@
 #include "multiplayerbattle.h"
 #include "multiplayercharacter.h"
 #include "packets/datapacket.h"
+#include "../async_handler.h"
 #include "../game_actor.h"
 #include "../game_party.h"
 #include "../game_system.h"
@@ -65,9 +66,9 @@ namespace {
 	void ApplyPacketToActor(Game_Actor& actor, const IActorInfoPacket& pkt) {
 		actor.SetName(SafeCString(pkt.name, actor_name_max_length));
 		actor.SetTitle(SafeCString(pkt.title, actor_title_max_length));
-		actor.SetFace(SafeCString(pkt.faceName, actor_face_name_max_length), pkt.faceId);
+		actor.SetFace(AsyncHandler::GetResourceName("faceset", pkt.faceResourceId), pkt.faceId);
 		actor.SetSprite(
-			SafeCString(pkt.spriteName, actor_sprite_name_max_length),
+			AsyncHandler::GetResourceName("charset", pkt.spriteResourceId),
 			pkt.spriteId,
 			pkt.transparency != 0
 		);

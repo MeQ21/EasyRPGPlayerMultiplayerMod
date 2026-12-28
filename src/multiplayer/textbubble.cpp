@@ -177,12 +177,10 @@ TextBubble::TextBubble(const std::string& textUntruncated, const Game_Character*
 
 	const MultiplayerCharacter* MPChar = dynamic_cast<const MultiplayerCharacter*>(character);
 	BitmapRef system = nullptr;
-	if (MPChar) {
+	if (MPChar && MPChar->IsSystemGraphicReady() && !MPChar->GetSystem().empty()) {
 		system = Cache::System(MPChar->GetSystem());
-		if (!system) {
-			system = Cache::SystemOrBlack();
-		}
-	} else {
+	}
+	if (!system) {
 		system = Cache::SystemOrBlack();
 	}
 
