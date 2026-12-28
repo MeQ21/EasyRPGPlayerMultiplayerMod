@@ -130,6 +130,12 @@ private:
 	void FollowTeleportEvents();
 	void UpdateHighlights();
 	void UpdatePathLine();
+	// Idle: a few seconds without input fade the names and their lines, and show the
+	// map's edges (where a looping map repeats) as dashed lines
+	void UpdateIdle();
+	void ApplyIdleFade();
+	void DrawMapLimits();
+	int GetLabelAlpha() const;
 	void StartPathToCursor();
 	void SetProgress(double fraction);
 	// Mouse and touch: tap/click selects a tile, holding it shows a path there, dragging
@@ -184,6 +190,16 @@ private:
 	// The path line drawn on the map, and what it was last drawn for
 	std::unique_ptr<Sprite> path_sprite;
 	std::vector<int> path_key;
+	// Dashed map edges shown when idle, and what they were last drawn for
+	std::unique_ptr<Sprite> limits_sprite;
+	std::vector<int> limits_key;
+	// Frames the dashes have been moving (see limit_march_frames)
+	int limits_march = 0;
+	std::chrono::steady_clock::time_point last_input;
+	Point last_mouse;
+	std::vector<int> last_view;
+	// 0: names shown normally; 1: idle, names faded and map edges shown
+	double idle_fade = 0.0;
 	// Pointer (mouse, or the first finger) while pressed
 	std::chrono::steady_clock::time_point pointer_started;
 	Point pointer_start;

@@ -87,6 +87,8 @@ namespace {
 	constexpr Drawable::Z_t z_characters_above = z_overlay + 0x10100;
 	constexpr Drawable::Z_t z_teleport_dot = z_overlay + 0x20000;
 	constexpr Drawable::Z_t z_teleport_line = z_teleport_dot - 1;
+	// Dashed map edges (when idle): over the map and the characters, under the pins and names
+	constexpr Drawable::Z_t z_map_limits = z_teleport_line - 1;
 	constexpr Drawable::Z_t z_teleport_label = z_teleport_dot + 1;
 	constexpr Drawable::Z_t z_player_label = z_teleport_dot + 2;
 	constexpr Drawable::Z_t z_cursor = z_teleport_dot + 3;
@@ -109,6 +111,19 @@ namespace {
 	// How many rows above and below its pin a teleport name may be piled
 	constexpr int max_label_pile = 24;
 	constexpr size_t max_label_bytes = 28;
+	// No input for this long: the names and their lines fade and the map's edges show
+	constexpr auto idle_delay = std::chrono::milliseconds(2500);
+	// Opacity of the names and their lines once faded
+	constexpr int idle_label_alpha = 35;
+	// Frames to fade out when idle, and to come back on input
+	constexpr int idle_fade_out_frames = 30;
+	constexpr int idle_fade_in_frames = 6;
+	// Dashes of the map edges, in screen pixels
+	constexpr int limit_dash = 4;
+	constexpr int limit_gap = 3;
+	constexpr int limit_dash_period = limit_dash + limit_gap;
+	// The dashes move along the edges one pixel every this many frames
+	constexpr int limit_march_frames = 3;
 
 	int Wrap(int value, int size) {
 		const int remainder = value % size;
@@ -672,13 +687,14 @@ void MapView::UpdateLiveSprites() {
 			PlaceLiveSprite(player.live, player.gone_alpha);
 		}
 		if (player.label) {
-			player.label->SetOpacity(player.live.sprite ? player.live.sprite->GetOpacity(0) : 0);
+			player.label->SetOpacity((player.live.sprite ? player.live.sprite->GetOpacity(0) : 0) * GetLabelAlpha() / 255);
 		}
 		++it;
 	}
 	if (self_label) {
 		const auto self = event_sprites.find(self_sprite);
-		self_label->SetOpacity(self != event_sprites.end() && self->second.sprite ? self->second.sprite->GetOpacity(0) : 0);
+		self_label->SetOpacity((self != event_sprites.end() && self->second.sprite ? self->second.sprite->GetOpacity(0) : 0)
+			* GetLabelAlpha() / 255);
 	}
 
 	SortLiveSprites();
@@ -1142,8 +1158,166 @@ void MapView::Update() {
 			RedrawMap();
 		}
 	}
+	UpdateIdle();
 	// After the input, so the characters and markers move together with the map
 	UpdateMarkers();
+	// After the markers: the names' lines may have just been made again
+	ApplyIdleFade();
+}
+
+void MapView::UpdateIdle() {
+	if (!map_sprite) {
+		return;
+	}
+	// Any key, the mouse moving, a finger down, or the view moving counts as input
+	const auto now = std::chrono::steady_clock::now();
+	const Point mouse = Input::GetMousePosition();
+	std::vector<int> view = { camera_x, camera_y, static_cast<int>(std::lround(zoom * 1024)) };
+	const bool input = Input::IsAnyPressed() || pointer_down || mouse.x != last_mouse.x || mouse.y != last_mouse.y
+		|| view != last_view || last_input == std::chrono::steady_clock::time_point{};
+	last_mouse = mouse;
+	last_view = std::move(view);
+	if (input) {
+		last_input = now;
+	}
+	if (now - last_input >= idle_delay) {
+		idle_fade = std::min(1.0, idle_fade + 1.0 / idle_fade_out_frames);
+	} else {
+		idle_fade = std::max(0.0, idle_fade - 1.0 / idle_fade_in_frames);
+	}
+}
+
+int MapView::GetLabelAlpha() const {
+	return static_cast<int>(std::lround(255.0 - (255.0 - idle_label_alpha) * idle_fade));
+}
+
+void MapView::ApplyIdleFade() {
+	const int label_alpha = GetLabelAlpha();
+	for (MapMarker& marker : teleport_markers) {
+		if (marker.label) {
+			marker.label->SetOpacity(label_alpha);
+		}
+		if (marker.line) {
+			marker.line->SetOpacity(label_alpha);
+		}
+	}
+	if (idle_fade <= 0.0) {
+		if (limits_sprite) {
+			limits_sprite->SetVisible(false);
+		}
+		return;
+	}
+	limits_march = (limits_march + 1) % (limit_march_frames * limit_dash_period);
+	DrawMapLimits();
+	if (limits_sprite) {
+		limits_sprite->SetOpacity(static_cast<int>(std::lround(255.0 * idle_fade)));
+		limits_sprite->SetVisible(true);
+	}
+}
+
+void MapView::DrawMapLimits() {
+	const int width = GetViewportWidth();
+	const int height = GetViewportHeight();
+	// How far the dashes have moved along the edges
+	const int march = limits_march / limit_march_frames;
+	std::vector<int> key = { camera_x, camera_y, static_cast<int>(std::lround(zoom * 1024)), width, height, march };
+	if (limits_sprite && key == limits_key) {
+		return;
+	}
+	if (!limits_sprite) {
+		limits_sprite = std::make_unique<Sprite>();
+		limits_sprite->SetZ(z_map_limits);
+		limits_sprite->SetVisible(false);
+	}
+	BitmapRef bitmap = limits_sprite->GetBitmap();
+	if (!bitmap || bitmap->GetWidth() != width || bitmap->GetHeight() != height) {
+		bitmap = Bitmap::Create(width, height, true);
+		if (!bitmap) {
+			return;
+		}
+		limits_sprite->SetBitmap(bitmap);
+	}
+	limits_key = std::move(key);
+	bitmap->Clear();
+
+	// Screen position of the map's top left corner, and of one map size further
+	const double tile = TILE_SIZE * zoom;
+	const double origin_x = -camera_x * tile;
+	const double origin_y = -camera_y * tile;
+	const double period_x = map_width * tile;
+	const double period_y = map_height * tile;
+	const bool loop_x = Game_Map::LoopHorizontal();
+	const bool loop_y = Game_Map::LoopVertical();
+
+	// On a looping axis, an edge every map size (where the map repeats); otherwise its two edges.
+	// Each with the way its dashes move: around the border of a map clockwise, and down or to the
+	// right on the lines where a looping map repeats.
+	struct Edge {
+		int position;
+		int direction;
+	};
+	auto edges = [](double origin, double period, bool loops, int size, int first_direction) {
+		std::vector<Edge> positions;
+		if (loops && period > 0.0) {
+			for (double k = std::ceil((-1 - origin) / period); origin + k * period <= size; k += 1.0) {
+				positions.push_back({ static_cast<int>(std::lround(origin + k * period)), 1 });
+			}
+		} else {
+			positions.push_back({ static_cast<int>(std::lround(origin)), first_direction });
+			positions.push_back({ static_cast<int>(std::lround(origin + period)) - 1, -first_direction });
+		}
+		return positions;
+	};
+	// Along the other axis an edge runs over the whole view if that axis loops, else along the map
+	auto extent = [](double origin, double period, bool loops, int size, int& from, int& to) {
+		from = loops ? 0 : std::max(0, static_cast<int>(std::lround(origin)));
+		to = loops ? size - 1 : std::min(size - 1, static_cast<int>(std::lround(origin + period)) - 1);
+	};
+	int x_from, x_to, y_from, y_to;
+	extent(origin_x, period_x, loop_x, width, x_from, x_to);
+	extent(origin_y, period_y, loop_y, height, y_from, y_to);
+	// Left edge up, right edge down; top edge to the right, bottom edge to the left
+	const std::vector<Edge> columns = edges(origin_x, period_x, loop_x, width, -1);
+	const std::vector<Edge> rows = edges(origin_y, period_y, loop_y, height, 1);
+
+	// Dashes move along the edges, and stay with the map while it scrolls
+	const int phase_x = static_cast<int>(std::lround(origin_x));
+	const int phase_y = static_cast<int>(std::lround(origin_y));
+	auto for_each_dash = [](int from, int to, int phase, auto&& draw) {
+		int start = from - Wrap(from - phase, limit_dash_period);
+		for (; start <= to; start += limit_dash_period) {
+			const int a = std::max(from, start);
+			const int b = std::min(to, start + limit_dash - 1);
+			if (a <= b) {
+				draw(a, b - a + 1);
+			}
+		}
+	};
+	// Outlined in black, then white, like the path line
+	for (int pass = 0; pass < 2; ++pass) {
+		const int grow = pass == 0 ? 1 : 0;
+		const Color& color = pass == 0 ? color_black : color_white;
+		for (const Edge& column : columns) {
+			const int x = column.position;
+			if (x < -1 || x > width || y_from > y_to) {
+				continue;
+			}
+			for_each_dash(y_from, y_to, phase_y + column.direction * march, [&](int y, int length) {
+				bitmap->FillRect(Rect(x - grow, y - grow, 1 + 2 * grow, length + 2 * grow), color);
+			});
+		}
+		for (const Edge& row : rows) {
+			const int y = row.position;
+			if (y < -1 || y > height || x_from > x_to) {
+				continue;
+			}
+			for_each_dash(x_from, x_to, phase_x + row.direction * march, [&](int x, int length) {
+				bitmap->FillRect(Rect(x - grow, y - grow, length + 2 * grow, 1 + 2 * grow), color);
+			});
+		}
+	}
+	limits_sprite->SetX(0);
+	limits_sprite->SetY(0);
 }
 
 void MapView::SetProgress(double fraction) {
