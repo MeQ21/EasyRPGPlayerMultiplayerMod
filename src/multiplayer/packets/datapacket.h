@@ -8,11 +8,10 @@ struct DataPacketFlag
 	enum Flag {
 	broadcastForMap = 1 << 0,//1
 	broadcastForGame = 1 << 1,//2
-	broadcastForServer = 1 << 2,//4
 	saveForPlayer = 1 << 3,//8
 	saveForMap = 1 << 4,//16
-	saveForGame = 1 << 5,//32
-	saveForServer = 1 << 6//64
+	saveForGame = 1 << 5//32
+	// 1 << 2 and 1 << 6 sent to every game: only the server itself does that
 	};
 };
 
@@ -88,8 +87,6 @@ struct DataPacketSlot
 		lastSlot //
 	};
 };
-
-constexpr unsigned short friendLocationSlot = 1000;
 
 struct IDataPacket : IncomingPacket
 {

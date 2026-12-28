@@ -57,7 +57,6 @@ void clearOwnGameSprites();
 
 void sendAllSettings();
 void sendConnectionNotification();
-void sendFriendLocation();
 
 void mutePlayer(uint64_t userId);
 void unmutePlayer(uint64_t userId);

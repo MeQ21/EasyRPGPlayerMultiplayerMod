@@ -11,8 +11,7 @@ struct IPacketType
 		disconnect,
 		mdata,
 		id,
-		// Data packets with shorter labels (varints), sent to games that connect with ?proto=2
-		mdataCompact
+		playerIds
 	};
 };
 

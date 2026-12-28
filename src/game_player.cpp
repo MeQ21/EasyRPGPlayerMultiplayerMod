@@ -177,7 +177,6 @@ void Game_Player::MoveTo(int map_id, int x, int y) {
 	}
 
 	ResetGraphic();
-	sendFriendLocation();
 }
 
 bool Game_Player::MakeWay(int from_x, int from_y, int to_x, int to_y) {
@@ -1282,7 +1281,6 @@ bool Game_Player::Move(int dir) {
 	if(oldX != GetX() || oldY != GetY()) 
 	{
 		const int covered = NpcSync::isCoveredAt(Main_Data::game_player->GetX(), Main_Data::game_player->GetY()) ? 1 : 0;
-		// The server also takes the location for friend teleports from this packet
 		sendPacket(OPositionPacket(GetX(), GetY(), covered, GetFacing(), GetTransparency()));
 	}
 	//

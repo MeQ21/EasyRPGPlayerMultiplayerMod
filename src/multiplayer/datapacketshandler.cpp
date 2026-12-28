@@ -333,7 +333,7 @@ void HandleDataPacket(unsigned char* packetData, int byteLength)
 
 	case DataPacketSlot::chatmsg:
 	{
-		// The message part is sent only as long as the text (servers with the compact protocol)
+		// The message part is sent only as long as the text
 		constexpr int minChatBytes = sizeof(IDataPacket) + max_nametag_byte_length;
 		if(byteLength < minChatBytes || byteLength > static_cast<int>(sizeof(IChatMsgPacket)))
 			return;

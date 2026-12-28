@@ -3,6 +3,7 @@
 #include <vector>
 #include <limits>
 #include <utility>
+#include <unordered_map>
 #include "connection.h"
 #include "output.h"
 #include "packets/basepacket.h"
@@ -65,17 +66,16 @@ namespace
 	std::vector<PendingDataPacket> pendingDataPackets;
 	unsigned int batchingFrameCounter = 0;
 
+	// The server names players in data packets by short ids it gives them in this game, and
+	// tells which account each id belongs to before any data of that player. Id 0 is the
+	// server itself (system messages).
+	constexpr uint32_t systemPlayerId = 0;
+	constexpr uint32_t maxPlayerId = 0xffff;
+	std::unordered_map<uint32_t, uint64_t> playerAccounts;
+
 	unsigned short ReadUint16LE(const unsigned char* data)
 	{
 		return static_cast<unsigned short>(data[0] | (static_cast<unsigned short>(data[1]) << 8));
-	}
-
-	unsigned int ReadUint32LE(const unsigned char* data)
-	{
-		return static_cast<unsigned int>(data[0])
-			| (static_cast<unsigned int>(data[1]) << 8)
-			| (static_cast<unsigned int>(data[2]) << 16)
-			| (static_cast<unsigned int>(data[3]) << 24);
 	}
 
 	uint64_t ReadUint64LE(const unsigned char* data)
@@ -206,15 +206,21 @@ namespace
 
 	struct ServerDataRecord
 	{
+		unsigned char scope;
+		uint64_t ownerId;
 		unsigned short slot;
 		unsigned short payloadLength;
 		const unsigned char* payload;
 	};
 
-	void DispatchServerDataRecords(const IDataPacket& commonHeader, const std::vector<ServerDataRecord>& records)
+	void DispatchServerDataRecords(unsigned int mapId, const std::vector<ServerDataRecord>& records)
 	{
 		for (const ServerDataRecord& record : records) {
-			IDataPacket header = commonHeader;
+			IDataPacket header{};
+			header.type = IPacketType::mdata;
+			header.scope = record.scope;
+			header.ownerId = record.ownerId;
+			header.mapId = mapId;
 			header.slot = record.slot;
 			std::vector<unsigned char> packet(sizeof(IDataPacket) + record.payloadLength);
 			std::memcpy(packet.data(), &header, sizeof(header));
@@ -223,56 +229,6 @@ namespace
 			}
 			HandleDataPacket(packet.data(), static_cast<int>(packet.size()));
 		}
-	}
-
-	void HandleServerDataBatch(const unsigned char* data, unsigned int byteLength)
-	{
-		constexpr size_t commonHeaderSize = sizeof(IDataPacket) - sizeof(unsigned short);
-		constexpr size_t countOffset = commonHeaderSize;
-		constexpr size_t recordsOffset = countOffset + sizeof(unsigned short);
-		if (byteLength < recordsOffset || byteLength > maxBatchBytes) {
-			Output::Debug("[Multiplayer] Rejected multiplayer data batch with invalid header");
-			return;
-		}
-
-		const unsigned short count = ReadUint16LE(data + countOffset);
-		if (count == 0) {
-			Output::Debug("[Multiplayer] Rejected empty multiplayer data batch");
-			return;
-		}
-
-		IDataPacket commonHeader{};
-		commonHeader.type = data[0];
-		commonHeader.scope = data[1];
-		commonHeader.ownerId = ReadUint64LE(data + 2);
-		commonHeader.mapId = ReadUint32LE(data + 10);
-
-		std::vector<ServerDataRecord> records;
-		records.reserve(count);
-		size_t offset = recordsOffset;
-		for (unsigned int i = 0; i < count; ++i) {
-			if (byteLength - offset < 2 * sizeof(unsigned short)) {
-				Output::Debug("[Multiplayer] Rejected truncated multiplayer data batch record");
-				return;
-			}
-			ServerDataRecord record;
-			record.slot = ReadUint16LE(data + offset);
-			record.payloadLength = ReadUint16LE(data + offset + sizeof(unsigned short));
-			offset += 2 * sizeof(unsigned short);
-			if (record.payloadLength > byteLength - offset) {
-				Output::Debug("[Multiplayer] Rejected multiplayer data batch record with invalid payload length");
-				return;
-			}
-			record.payload = data + offset;
-			offset += record.payloadLength;
-			records.push_back(record);
-		}
-		if (offset != byteLength) {
-			Output::Debug("[Multiplayer] Rejected multiplayer data batch with trailing bytes");
-			return;
-		}
-
-		DispatchServerDataRecords(commonHeader, records);
 	}
 
 	// Unsigned LEB128: 7 bits per byte, the high bit set on every byte but the last
@@ -292,54 +248,88 @@ namespace
 		return false;
 	}
 
-	// Same records as HandleServerDataBatch with shorter labels: type u8, scope u8, owner u64,
-	// room varint, count varint, then per record slot varint, length varint, data
-	void HandleServerCompactDataBatch(const unsigned char* data, unsigned int byteLength)
+	// Data packets: type u8, room varint, then until the end groups of
+	// scope u8, owner id varint, count varint, and count records of slot varint, length varint, data
+	void HandleServerDataBatch(const unsigned char* data, unsigned int byteLength)
 	{
-		constexpr size_t ownerEnd = 2 + sizeof(uint64_t);
-		if (byteLength < ownerEnd || byteLength > maxBatchBytes) {
-			Output::Debug("[Multiplayer] Rejected compact multiplayer data batch with invalid header");
+		if (byteLength > maxBatchBytes) {
+			Output::Debug("[Multiplayer] Rejected multiplayer data batch with invalid header");
 			return;
 		}
-		IDataPacket commonHeader{};
-		commonHeader.type = IPacketType::mdata;
-		commonHeader.scope = data[1];
-		commonHeader.ownerId = ReadUint64LE(data + 2);
-		size_t offset = ownerEnd;
+		size_t offset = 1;
 		uint32_t mapId = 0;
-		uint32_t count = 0;
-		if (!ReadVarint(data, byteLength, offset, mapId) || !ReadVarint(data, byteLength, offset, count)
-				|| count == 0 || count > maxBatchRecords) {
-			Output::Debug("[Multiplayer] Rejected compact multiplayer data batch with invalid header");
+		if (!ReadVarint(data, byteLength, offset, mapId)) {
+			Output::Debug("[Multiplayer] Rejected multiplayer data batch with invalid header");
 			return;
 		}
-		commonHeader.mapId = mapId;
 
 		std::vector<ServerDataRecord> records;
-		records.reserve(count);
-		for (uint32_t i = 0; i < count; ++i) {
-			uint32_t slot = 0;
-			uint32_t payloadLength = 0;
-			if (!ReadVarint(data, byteLength, offset, slot) || !ReadVarint(data, byteLength, offset, payloadLength)
-					|| slot > std::numeric_limits<unsigned short>::max()
-					|| payloadLength > std::numeric_limits<unsigned short>::max()
-					|| payloadLength > byteLength - offset) {
-				Output::Debug("[Multiplayer] Rejected compact multiplayer data batch record");
+		while (offset < byteLength) {
+			const unsigned char scope = data[offset++];
+			uint32_t playerId = 0;
+			uint32_t count = 0;
+			if (!ReadVarint(data, byteLength, offset, playerId) || !ReadVarint(data, byteLength, offset, count)
+					|| playerId > maxPlayerId || count == 0 || records.size() + count > maxBatchRecords) {
+				Output::Debug("[Multiplayer] Rejected multiplayer data batch group");
 				return;
 			}
-			ServerDataRecord record;
-			record.slot = static_cast<unsigned short>(slot);
-			record.payloadLength = static_cast<unsigned short>(payloadLength);
-			record.payload = data + offset;
-			offset += payloadLength;
-			records.push_back(record);
-		}
-		if (offset != byteLength) {
-			Output::Debug("[Multiplayer] Rejected compact multiplayer data batch with trailing bytes");
-			return;
+			// A player the server hasn't told us about: read past the records, show nothing
+			uint64_t ownerId = 0;
+			bool knownOwner = playerId == systemPlayerId;
+			if (!knownOwner) {
+				const auto account = playerAccounts.find(playerId);
+				knownOwner = account != playerAccounts.end();
+				if (knownOwner) {
+					ownerId = account->second;
+				} else {
+					Output::Debug("[Multiplayer] Data from unknown player id {}", playerId);
+				}
+			}
+			for (uint32_t i = 0; i < count; ++i) {
+				uint32_t slot = 0;
+				uint32_t payloadLength = 0;
+				if (!ReadVarint(data, byteLength, offset, slot) || !ReadVarint(data, byteLength, offset, payloadLength)
+						|| slot > std::numeric_limits<unsigned short>::max()
+						|| payloadLength > std::numeric_limits<unsigned short>::max()
+						|| payloadLength > byteLength - offset) {
+					Output::Debug("[Multiplayer] Rejected multiplayer data batch record");
+					return;
+				}
+				if (knownOwner) {
+					ServerDataRecord record;
+					record.scope = scope;
+					record.ownerId = ownerId;
+					record.slot = static_cast<unsigned short>(slot);
+					record.payloadLength = static_cast<unsigned short>(payloadLength);
+					record.payload = data + offset;
+					records.push_back(record);
+				}
+				offset += payloadLength;
+			}
 		}
 
-		DispatchServerDataRecords(commonHeader, records);
+		DispatchServerDataRecords(mapId, records);
+	}
+
+	// Player ids: type u8, count varint, then per player id varint, account id u64
+	void HandlePlayerIds(const unsigned char* data, unsigned int byteLength)
+	{
+		size_t offset = 1;
+		uint32_t count = 0;
+		if (!ReadVarint(data, byteLength, offset, count)) {
+			Output::Debug("[Multiplayer] Rejected player ids packet");
+			return;
+		}
+		for (uint32_t i = 0; i < count; ++i) {
+			uint32_t playerId = 0;
+			if (!ReadVarint(data, byteLength, offset, playerId) || playerId == systemPlayerId
+					|| playerId > maxPlayerId || byteLength - offset < sizeof(uint64_t)) {
+				Output::Debug("[Multiplayer] Rejected player ids packet");
+				return;
+			}
+			playerAccounts[playerId] = ReadUint64LE(data + offset);
+			offset += sizeof(uint64_t);
+		}
 	}
 }
 
@@ -357,9 +347,10 @@ void onMessageAsync(unsigned char* data, unsigned int byteLength)
 void Connect(std::string url, std::string game, Credentials credentials) 
 {
 	ClearPendingDataPackets();
+	// A new connection gets new player ids
+	playerAccounts.clear();
 	g_credentials = credentials;
-	// proto=2: this game reads the compact data packets and chat messages of any length
-	std::string connectionURL = url + "?game=" + game + "&proto=2";
+	std::string connectionURL = url + "?game=" + game;
 	#ifdef __EMSCRIPTEN__
 	if (emsocket != 0) {
 		emscripten_websocket_deinitialize();
@@ -611,13 +602,13 @@ void onMessage(unsigned char* data, unsigned int byteLength)
 		HandleServerDataBatch(data, byteLength);
 	}
 	break;
-
-	case IPacketType::mdataCompact:
+	
+	case IPacketType::playerIds:
 	{
-		HandleServerCompactDataBatch(data, byteLength);
+		HandlePlayerIds(data, byteLength);
 	}
 	break;
-	
+
 	case IPacketType::id: 
 	{
 		if (byteLength >= 9) {
@@ -632,6 +623,7 @@ void onMessage(unsigned char* data, unsigned int byteLength)
 void ConnectionClose()
 {
 	ClearPendingDataPackets();
+	playerAccounts.clear();
 	#ifdef __EMSCRIPTEN__
 	if (emsocket != 0) {
 		emscripten_websocket_deinitialize();
@@ -650,6 +642,7 @@ void ConnectionClose()
 void ConnectionReconnect()
 {
 	ClearPendingDataPackets();
+	playerAccounts.clear();
 	#ifdef __EMSCRIPTEN__
 	// Closes the sockets, ConnectionUpdate opens a new connection
 	emscripten_websocket_deinitialize();
