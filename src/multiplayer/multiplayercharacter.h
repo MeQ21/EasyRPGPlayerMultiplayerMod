@@ -31,6 +31,7 @@ private:
 	std::vector<std::unique_ptr<BattleAnimationMap>> battle_animations;
 
 	FileRequestBinding system_request_id;
+	bool system_graphic_ready = true;
 
 	void OnSystemGraphicReady(FileRequestResult* result);
 	void UpdateOffscreenArrowBitmap();
@@ -93,6 +94,7 @@ public:
 
 	void SetSystem(const std::string& systemname);
 	inline const std::string& GetSystem() const { return this->systemname; }
+	inline bool IsSystemGraphicReady() const { return this->system_graphic_ready; }
 
 	void SetNametag(const std::string& nametag);
 	inline const std::string& GetNametag() const { return this->nametag; }

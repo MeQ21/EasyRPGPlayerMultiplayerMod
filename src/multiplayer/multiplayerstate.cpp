@@ -293,7 +293,7 @@ void updateOwnNametagBitmap()
 	if (!own_nametag_sprite) {
 		return;
 	}
-	Nametags::UpdateNametagBitmap(*own_nametag_sprite, clientUsername, std::string(Main_Data::game_system->GetSystemName()), Main_Data::game_player.get());
+	Nametags::UpdateNametagBitmap(*own_nametag_sprite, clientUsername, std::string(), Main_Data::game_player.get());
 }
 
 bool getShouldDisplayNametags()

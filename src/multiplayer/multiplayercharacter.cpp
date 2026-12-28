@@ -110,7 +110,8 @@ void MultiplayerCharacter::Update()
 			DrawableMgr::SetLocalList(&scene_map->GetDrawableList());
 			this->nametag_sprite = std::make_unique<Nametags::NametagSprite>();
 			DrawableMgr::SetLocalList(old_list);
-			Nametags::UpdateNametagBitmap(*this->nametag_sprite, this->nametag, this->systemname, this);
+			Nametags::UpdateNametagBitmap(*this->nametag_sprite, this->nametag,
+				this->system_graphic_ready ? this->systemname : std::string(), this);
 		}
 	}
 
@@ -355,6 +356,7 @@ MultiplayerCharacter::~MultiplayerCharacter()
 void MultiplayerCharacter::OnSystemGraphicReady(FileRequestResult* result) 
 {
 	if (result && result->success) {
+		system_graphic_ready = true;
 		Nametags::UpdateNametagBitmap(*this->nametag_sprite, this->nametag, this->systemname, this);
 		UpdateOffscreenArrowBitmap();
 	}
@@ -365,7 +367,10 @@ void MultiplayerCharacter::UpdateOffscreenArrowBitmap()
 	if (!this->offscreen_arrow_sprite) {
 		return;
 	}
-	BitmapRef system = Cache::System(this->systemname);
+	BitmapRef system;
+	if (this->system_graphic_ready && !this->systemname.empty()) {
+		system = Cache::System(this->systemname);
+	}
 	if (!system) {
 		system = Cache::SystemOrBlack();
 	}
@@ -449,13 +454,17 @@ void MultiplayerCharacter::SetSystem(const std::string& newsystem)
 	if (this->systemname != newsystem) {
 		this->systemname = newsystem;
 		if (!this->systemname.empty()) {
+			system_graphic_ready = false;
 			FileRequestAsync* request = AsyncHandler::RequestFile("System", this->systemname);
 			request->SetGraphicFile(true);
 			system_request_id = request->Bind(&MultiplayerCharacter::OnSystemGraphicReady, this);
 			request->Start();
+		} else {
+			system_graphic_ready = true;
+			Nametags::UpdateNametagBitmap(*this->nametag_sprite, this->nametag,
+				this->system_graphic_ready ? this->systemname : std::string(), this);
+			UpdateOffscreenArrowBitmap();
 		}
-		Nametags::UpdateNametagBitmap(*this->nametag_sprite, this->nametag, this->systemname, this);
-		UpdateOffscreenArrowBitmap();
 	}
 }
 
@@ -463,7 +472,8 @@ void MultiplayerCharacter::SetNametag(const std::string& newnametag)
 {
 	if (this->nametag != newnametag) {
 		this->nametag = newnametag;
-		Nametags::UpdateNametagBitmap(*this->nametag_sprite, this->nametag, this->systemname, this);
+		Nametags::UpdateNametagBitmap(*this->nametag_sprite, this->nametag,
+			this->system_graphic_ready ? this->systemname : std::string(), this);
 	}
 }
 

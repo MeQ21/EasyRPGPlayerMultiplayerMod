@@ -32,7 +32,10 @@ namespace Nametags
 			return;
 		}
 
-		BitmapRef system = Cache::System(systemname);
+		BitmapRef system;
+		if (!systemname.empty()) {
+			system = Cache::System(systemname);
+		}
 		if (!system) {
 			system = Cache::SystemOrBlack();
 		}

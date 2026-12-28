@@ -236,6 +236,7 @@ void Game_System::OnChangeSystemGraphicReady(FileRequestResult* result) {
 	bg_color = Cache::SystemOrBlack()->GetBackgroundColor();
 	// Redraw the chat with the theme colors now that the graphic is loaded
 	Chat_Integrated::refresh();
+	updateOwnNametagBitmap();
 
 	Scene_Map* scene = (Scene_Map*)Scene::Find(Scene::Map).get();
 	if (!scene || !scene->spriteset)
@@ -251,7 +252,6 @@ void Game_System::ReloadSystemGraphic() {
 	request->Start();
 	//Multiplayer
 	sendPacket(OSystemPacket((std::string)GetSystemName()));
-	updateOwnNametagBitmap();
 	#ifdef __EMSCRIPTEN__
 	EM_ASM({
 		window.parent.EasyRPGMultiplayer.setSystemTheme(UTF8ToString($0));
