@@ -976,6 +976,7 @@ void Player::RestoreBaseResolution() {
 
 void Player::ResetGameObjects() {
 	// The init order is important
+	MultiplayerClose();
 	Autosave::ResetSession();
 	ManiacPatch::GlobalSave::Save(true);
 

@@ -476,7 +476,6 @@ void MultiplayerCharacter::MakeCharacter(uint64_t id)
 Drawable::Z_t MultiplayerCharacter::GetScreenZ(int x_offset, int y_offset) const
 {
 	const Drawable::Z_t z = Game_Character::GetScreenZ(x_offset, y_offset + 1);
-	Output::Debug("z {}, cover {}", z, coverState);
 	if (coverState > 0) {
 		// Above "above hero" events, below flying ones. Players still sort by y.
 		return (z & ((1ULL << z_offset) - 1)) + Priority_EventsAbove + (1ULL << (z_offset - 1));
