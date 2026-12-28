@@ -1,30 +1,28 @@
 #pragma once
 #include "datapacket.h"
 #include "../customframes.h"
+#include <cstdint>
 #include <string>
 #include <vector>
 
 // Custom frames of a player (see customframes.h). Variable length: only `count`
 // entries of `frames` are on the wire, each one byte: row * 12 + column on the
 // charset grid. count 0 turns custom frames off.
-// A multi-directional set (12 frames, see customframes.h) is marked by 'D' in the last byte of
-// sheetname, after the name's ending zero (so its name has at most 62 characters). A game that
-// does not know the mark reads the name as usual and plays the 12 frames one after the other.
-#define custom_frames_directional_mark 'D' 
-#define max_custom_frames_sheet_name_length 64
 #pragma pack(push)
 #pragma pack(1)
 struct ICustomFramesPacket : IDataPacket
 {
-	unsigned char count;
-	char sheetname[max_custom_frames_sheet_name_length];
+	uint8_t count;
+	uint8_t directional;
+	uint16_t sheetId;
 	unsigned char frames[CustomFrameSet::kMaxFrames];
 };
 
 struct OCustomFramesPacket : ODataPacket
 {
-	unsigned char count;
-	char sheetname[max_custom_frames_sheet_name_length];
+	uint8_t count;
+	uint8_t directional;
+	uint16_t sheetId;
 	unsigned char frames[CustomFrameSet::kMaxFrames];
 
 	// An empty list makes the packet that turns custom frames off

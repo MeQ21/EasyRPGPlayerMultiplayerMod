@@ -617,8 +617,8 @@ void MultiplayerCharacter::UpdateActor(IActorInfoPacket* packet, int actorIndex)
 	actor.SetSp(packet->currentSp);
 	actor.SetName(std::string(packet->name));
 	actor.SetTitle(std::string(packet->title));
-	actor.SetSprite(std::string(packet->spriteName), (int)packet->spriteId, false);
-	actor.SetFace(std::string(packet->faceName), (int)packet->faceId);
+	actor.SetSprite(AsyncHandler::GetResourceName("charset", packet->spriteResourceId), (int)packet->spriteId, false);
+	actor.SetFace(AsyncHandler::GetResourceName("faceset", packet->faceResourceId), (int)packet->faceId);
 	actor.SetLevel(packet->level);
 }
 

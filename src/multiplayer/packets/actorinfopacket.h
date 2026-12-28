@@ -2,8 +2,6 @@
 #include "datapacket.h"
 #include "../../game_actor.h"
 
-#define actor_face_name_max_length (32)
-#define actor_sprite_name_max_length (32)
 #define actor_title_max_length (32)
 #define actor_name_max_length (32)
 #define actor_max_synced_states (8)
@@ -31,10 +29,10 @@ struct IActorInfoPacket : public IDataPacket
 	uint8_t battleRow;
 	uint8_t statesCount;
 	int16_t stateIds[actor_max_synced_states];
+	uint16_t spriteResourceId;
+	uint16_t faceResourceId;
 	char title[actor_title_max_length];
-	char spriteName[actor_sprite_name_max_length];
 	char name[actor_name_max_length];
-	char faceName[actor_face_name_max_length];
 };
 
 struct OActorInfoPacket : public ODataPacket
@@ -58,10 +56,10 @@ struct OActorInfoPacket : public ODataPacket
 	uint8_t battleRow;
 	uint8_t statesCount;
 	int16_t stateIds[actor_max_synced_states];
+	uint16_t spriteResourceId;
+	uint16_t faceResourceId;
 	char title[actor_title_max_length];
-	char spriteName[actor_sprite_name_max_length];
 	char name[actor_name_max_length];
-	char faceName[actor_face_name_max_length];
 
 	OActorInfoPacket(Game_Actor* actor, int partyIndex);
 };

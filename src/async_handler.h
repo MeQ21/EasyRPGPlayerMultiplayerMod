@@ -18,9 +18,11 @@
 #ifndef EP_ASYNC_HANDLER_H
 #define EP_ASYNC_HANDLER_H
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include "string_view.h"
 
@@ -98,6 +100,25 @@ namespace AsyncHandler {
 	 * Only works on emscripten, noop on other platforms.
 	 */
 	void SaveFilesystem();
+
+	/**
+	 * Builds deterministic 16-bit resource ID tables from a file_mapping
+	 * (normalized lowercase "category/name" -> relative path).
+	 * Called automatically by CreateRequestMapping.
+	 */
+	void BuildResourceIndex(const std::unordered_map<std::string, std::string>& mapping);
+
+	/**
+	 * Returns the deterministic 16-bit resource ID for a resource in the given
+	 * category (e.g. "charset", "sound", "system", "faceset"), or 0 if empty/not found.
+	 */
+	uint16_t GetResourceId(std::string_view category, std::string_view name);
+
+	/**
+	 * Returns the resource name for a 16-bit resource ID in the given category,
+	 * or empty string if id is 0 or out of range.
+	 */
+	std::string GetResourceName(std::string_view category, uint16_t id);
 }
 
 using FileRequestBinding = std::shared_ptr<int>;

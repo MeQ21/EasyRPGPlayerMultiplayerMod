@@ -1,4 +1,5 @@
 #include "customframespacket.h"
+#include "../../async_handler.h"
 #include <algorithm>
 #include <cstring>
 
@@ -6,20 +7,19 @@ OCustomFramesPacket::OCustomFramesPacket(const std::string& sheet, const std::ve
 {
 	this->flags = DataPacketFlag::broadcastForMap | DataPacketFlag::saveForPlayer;
 	this->slot = DataPacketSlot::customframes;
-	memset(this->sheetname, 0, max_custom_frames_sheet_name_length);
+	this->directional = 0;
+	this->sheetId = 0;
 	memset(this->frames, 0, sizeof(this->frames));
 
-	const size_t count = sheet.empty() ? 0 : std::min<size_t>(frame_list.size(), CustomFrameSet::kMaxFrames);
-	this->count = static_cast<unsigned char>(count);
+	const uint16_t resolvedId = sheet.empty() ? 0 : AsyncHandler::GetResourceId("charset", sheet);
+	const size_t count = (resolvedId == 0) ? 0 : std::min<size_t>(frame_list.size(), CustomFrameSet::kMaxFrames);
+	this->count = static_cast<uint8_t>(count);
 	if (count == 0)
 	{
 		return;
 	}
-	memcpy(this->sheetname, sheet.c_str(), std::min<size_t>(sheet.length(), max_custom_frames_sheet_name_length - 1));
-	if (directional && count == CustomFrameSet::kDirectionalFrames && sheet.length() < max_custom_frames_sheet_name_length - 1)
-	{
-		this->sheetname[max_custom_frames_sheet_name_length - 1] = custom_frames_directional_mark;
-	}
+	this->sheetId = resolvedId;
+	this->directional = (directional && count == CustomFrameSet::kDirectionalFrames) ? 1 : 0;
 	for (size_t i = 0; i < count; i++)
 	{
 		this->frames[i] = static_cast<unsigned char>(frame_list[i].row * CustomFrameSet::kColumns + frame_list[i].col);
@@ -55,12 +55,10 @@ bool ParseCustomFramesPacket(const unsigned char* data, int byteLength, std::str
 
 	std::vector<CustomFrame> parsed;
 	std::string parsedSheet;
-	const bool parsedDirectional = count == CustomFrameSet::kDirectionalFrames &&
-		packet.sheetname[max_custom_frames_sheet_name_length - 1] == custom_frames_directional_mark;
+	const bool parsedDirectional = count == CustomFrameSet::kDirectionalFrames && packet.directional != 0;
 	if (count > 0)
 	{
-		packet.sheetname[max_custom_frames_sheet_name_length - 1] = 0;
-		parsedSheet = std::string(packet.sheetname, strnlen(packet.sheetname, max_custom_frames_sheet_name_length));
+		parsedSheet = AsyncHandler::GetResourceName("charset", packet.sheetId);
 		if (parsedSheet.empty())
 		{
 			return false;

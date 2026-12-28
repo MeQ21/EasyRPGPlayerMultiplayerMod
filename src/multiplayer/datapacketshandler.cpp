@@ -159,8 +159,10 @@ void HandleDataPacket(unsigned char* packetData, int byteLength)
 			return;
 		ISpritePacket sprite;
 		memcpy(&sprite, packetData, sizeof(ISpritePacket));
-		sprite.sheetname[max_sprite_packet_sheet_name_length - 1] = 0;
-		dataOwnerCharacter->SetSpriteGraphic(std::string(sprite.sheetname), sprite.index);
+		const uint16_t resourceId = sprite.packed >> 3;
+		const unsigned int index = sprite.packed & 0x7;
+		const std::string sheetName = AsyncHandler::GetResourceName("charset", resourceId);
+		dataOwnerCharacter->SetSpriteGraphic(sheetName, index);
 	}
 	break;
 	case DataPacketSlot::customframes:
@@ -197,8 +199,7 @@ void HandleDataPacket(unsigned char* packetData, int byteLength)
 		ISoundPacket soundPacket;
 		memcpy(&soundPacket, packetData, sizeof(ISoundPacket));
 		lcf::rpg::Sound sound;
-		soundPacket.soundname[max_sound_packet_sound_name_length - 1] = 0;
-		sound.name = std::string(soundPacket.soundname);
+		sound.name = AsyncHandler::GetResourceName("sound", soundPacket.soundId);
 		sound.volume = soundPacket.volume;
 		sound.tempo = soundPacket.tempo;
 		sound.balance = soundPacket.balance;
@@ -257,7 +258,7 @@ void HandleDataPacket(unsigned char* packetData, int byteLength)
 			return;
 		ISystemPacket system;
 		memcpy(&system, packetData, sizeof(ISystemPacket));
-		dataOwnerCharacter->SetSystem(std::string(system.systemname, strnlen(system.systemname, max_system_packet_system_name_length)));
+		dataOwnerCharacter->SetSystem(AsyncHandler::GetResourceName("system", system.systemId));
 	}
 	break;
 

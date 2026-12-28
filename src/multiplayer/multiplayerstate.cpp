@@ -373,7 +373,7 @@ namespace
 
 	void setOverrideFrames(const SpriteOverride* rule)
 	{
-		if(rule && !rule->frames.empty() && rule->to_sheet.length() < max_custom_frames_sheet_name_length)
+		if(rule && !rule->frames.empty())
 		{
 			overrideFrames.sheet = rule->to_sheet;
 			overrideFrames.frames = rule->frames;
@@ -420,7 +420,7 @@ CustomFrameSet& getOwnCustomFrames()
 
 bool setOwnCustomFrames(const std::string& sheet, const std::string& spec)
 {
-	if(sheet.empty() || sheet.length() >= max_custom_frames_sheet_name_length)
+	if(sheet.empty())
 		return false;
 	std::vector<CustomFrame> frames;
 	bool directional = false;

@@ -1,12 +1,15 @@
 #include "spritepacket.h"
-#include <memory.h>
+#include "../../async_handler.h"
+#include "../../output.h"
 
-OSpritePacket::OSpritePacket(std::string spriteName, unsigned int index) 
+OSpritePacket::OSpritePacket(std::string_view spriteName, unsigned int index)
 {
 	this->flags = DataPacketFlag::broadcastForMap | DataPacketFlag::saveForPlayer;
-	this->index = (char)index;
-	memset(this->sheetname, 0, max_sprite_packet_sheet_name_length);
-	memcpy(this->sheetname, spriteName.c_str(), std::min((int)spriteName.length(), max_sprite_packet_sheet_name_length));
-	this->sheetname[max_sprite_packet_sheet_name_length - 1] = 0;
+	uint16_t resourceId = AsyncHandler::GetResourceId("charset", spriteName);
+	if (resourceId > 0x1FFF) {
+		Output::Warning("OSpritePacket: CharSet resource ID {} for '{}' exceeds 13-bit limit", resourceId, spriteName);
+		resourceId = 0;
+	}
+	this->packed = static_cast<uint16_t>((resourceId << 3) | (index & 0x7));
 	this->slot = DataPacketSlot::sprite;
-} 
+}

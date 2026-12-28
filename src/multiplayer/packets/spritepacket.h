@@ -1,20 +1,19 @@
 #pragma once
 #include "datapacket.h"
-#include <string>
+#include <cstdint>
+#include <string_view>
 
-#define max_sprite_packet_sheet_name_length 64
 #pragma pack(push)
 #pragma pack(1)
 struct ISpritePacket : IDataPacket
 {
-	unsigned char index;
-	char sheetname[max_sprite_packet_sheet_name_length];
+	// 3 least significant bits: sprite index (0-7), remaining 13 bits: charset resource ID
+	uint16_t packed;
 };
 
 struct OSpritePacket : ODataPacket
 {
-	unsigned char index;
-	char sheetname[max_sprite_packet_sheet_name_length];
-	OSpritePacket(std::string spriteName, unsigned int index);
+	uint16_t packed;
+	OSpritePacket(std::string_view spriteName, unsigned int index);
 };
 #pragma pack(pop)
