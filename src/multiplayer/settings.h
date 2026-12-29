@@ -12,6 +12,11 @@ namespace Settings
 	extern bool sfxSync;
 	extern bool playerCollision;
 	extern int sfxVolume;
+	// Game volume, 0 - 100: the same values as the engine's own settings
+	// (BGM / SFX) and the website's volume sliders.
+	extern int masterVolume;
+	extern int bgmVolume;
+	extern int soundVolume;
 	extern int sfxDistance;
 	extern bool npcSync;
 	extern bool npcStationaryVerticalMovementSync;
@@ -72,6 +77,12 @@ namespace Settings
 	// Loads every setting from persistent storage. Must be called once at
 	// startup so settings are available before the settings menu is opened.
 	void LoadAll();
+
+	// Game volume. UpdateVolumes runs every frame: it loads the stored volume
+	// once, takes changes made in the engine's own settings menu and tells the
+	// website when the volume changed. SetVolumes is called by the website.
+	void UpdateVolumes();
+	void SetVolumes(int master, int bgm, int sound);
 
 	// The settings entries shown in the multiplayer settings menu.
 	const std::vector<SettingItem>& GetItems();

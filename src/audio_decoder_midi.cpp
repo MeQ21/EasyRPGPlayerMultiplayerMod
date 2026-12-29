@@ -286,8 +286,9 @@ void AudioDecoderMidi::UpdateMidi(std::chrono::microseconds delta) {
 
 	mtime += std::chrono::microseconds(static_cast<int>(delta.count() * pitch / 100));
 
-	if (Audio().BGM_GetGlobalVolume() / 100.0f != global_volume) {
-		global_volume = Audio().BGM_GetGlobalVolume() / 100.0f;
+	const float new_global_volume = Audio().BGM_GetGlobalVolume() / 100.0f * Audio().GetMasterVolume() / 100.0f;
+	if (new_global_volume != global_volume) {
+		global_volume = new_global_volume;
 		for (int i = 0; i < 16; i++) {
 			uint32_t msg = midimsg_volume(i, static_cast<uint8_t>(channel_volumes[i] * volume * global_volume));
 			mididec->SendMidiMessage(msg);

@@ -335,7 +335,7 @@ void GenericAudio::Decode(uint8_t* output_buffer, int buffer_length) {
 
 		if (is_bgm_channel) {
 			BgmChannel& currently_mixed_channel = BGM_Channels[i];
-			float current_master_volume = cfg.music_volume.Get() / 100.0f;
+			float current_master_volume = cfg.music_volume.Get() / 100.0f * master_volume / 100.0f;
 
 			if (currently_mixed_channel.decoder && !currently_mixed_channel.paused) {
 				if (currently_mixed_channel.stopped) {
@@ -371,7 +371,7 @@ void GenericAudio::Decode(uint8_t* output_buffer, int buffer_length) {
 			}
 		} else {
 			SeChannel& currently_mixed_channel = SE_Channels[i - nr_of_bgm_channels];
-			float current_master_volume = cfg.sound_volume.Get() / 100.0f;
+			float current_master_volume = cfg.sound_volume.Get() / 100.0f * master_volume / 100.0f;
 
 			if (currently_mixed_channel.decoder && !currently_mixed_channel.paused) {
 				if (currently_mixed_channel.stopped) {

@@ -90,6 +90,7 @@
 
 //Multiplayer
 #include "multiplayer/init.h"
+#include "multiplayer/settings.h"
 #include "multiplayer/chat_integrated.h"
 
 #if defined(__ANDROID__) && !defined(USE_LIBRETRO)
@@ -373,6 +374,7 @@ void Player::Update(bool update_scene) {
 	Audio().Update();
 	Input::Update();
 	ConnectionUpdate();
+	Settings::UpdateVolumes();
 
 	// Game events can query full screen status and change their behavior, so this needs to
 	// be a game key and not a system key.

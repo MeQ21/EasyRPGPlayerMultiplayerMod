@@ -150,6 +150,10 @@ struct AudioInterface {
 	int SE_GetGlobalVolume() const;
 	void SE_SetGlobalVolume(int volume);
 
+	/** Master volume (0 - 100), applied on top of the BGM and SE volume. */
+	int GetMasterVolume() const;
+	void SetMasterVolume(int volume);
+
 	bool GetFluidsynthEnabled() const;
 	void SetFluidsynthEnabled(bool enable);
 
@@ -164,6 +168,7 @@ struct AudioInterface {
 
 protected:
 	Game_ConfigAudio cfg;
+	int master_volume = 100;
 };
 
 struct EmptyAudio : public AudioInterface {

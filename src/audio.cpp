@@ -17,6 +17,7 @@
 
 // Headers
 #include "audio.h"
+#include <algorithm>
 #include "audio_midi.h"
 #include "options.h"
 #include "system.h"
@@ -110,6 +111,14 @@ int AudioInterface::SE_GetGlobalVolume() const {
 
 void AudioInterface::SE_SetGlobalVolume(int volume) {
 	cfg.sound_volume.Set(volume);
+}
+
+int AudioInterface::GetMasterVolume() const {
+	return master_volume;
+}
+
+void AudioInterface::SetMasterVolume(int volume) {
+	master_volume = std::clamp(volume, 0, 100);
 }
 
 bool AudioInterface::GetFluidsynthEnabled() const {

@@ -1,4 +1,5 @@
 #include "settings.h"
+#include "audio.h"
 #include <algorithm>
 #include <cctype>
 #include <unordered_map>
@@ -11,6 +12,9 @@ namespace Settings
 	bool sfxSync = true;
 	bool playerCollision = false;
 	int sfxVolume = 100;
+	int masterVolume = 100;
+	int bgmVolume = 100;
+	int soundVolume = 100;
 	int sfxDistance = 10;
 	bool npcSync = true;
 	bool npcPlayerDependentMovementSync = true;
@@ -85,6 +89,81 @@ namespace Settings
 #endif
 	}
 
+	namespace {
+		const char* const masterVolumeKey = "Master volume";
+		const char* const bgmVolumeKey = "BGM volume";
+		const char* const soundVolumeKey = "Game SFX volume";
+
+		bool volumesLoaded = false;
+		int notifiedVolumes[3] = { -1, -1, -1 };
+
+		void ApplyVolumes() {
+			Audio().SetMasterVolume(masterVolume);
+			Audio().BGM_SetGlobalVolume(bgmVolume);
+			Audio().SE_SetGlobalVolume(soundVolume);
+		}
+
+		// Tells the website the current volume, only when it changed.
+		void NotifyVolumes() {
+			if (notifiedVolumes[0] == masterVolume && notifiedVolumes[1] == bgmVolume && notifiedVolumes[2] == soundVolume) {
+				return;
+			}
+			notifiedVolumes[0] = masterVolume;
+			notifiedVolumes[1] = bgmVolume;
+			notifiedVolumes[2] = soundVolume;
+#ifdef __EMSCRIPTEN__
+			EM_ASM({
+				try {
+					const mp = window.parent && window.parent.EasyRPGMultiplayer;
+					if (mp && typeof mp.onVolumeChange === "function") mp.onVolumeChange($0, $1, $2);
+				} catch (e) {}
+			}, masterVolume, bgmVolume, soundVolume);
+#endif
+		}
+
+		void LoadVolumes() {
+			volumesLoaded = true;
+			// Nothing stored keeps the engine's own values (its ini file).
+			bgmVolume = Audio().BGM_GetGlobalVolume();
+			soundVolume = Audio().SE_GetGlobalVolume();
+			LoadSetting(masterVolumeKey, &masterVolume, 0, 100);
+			LoadSetting(bgmVolumeKey, &bgmVolume, 0, 100);
+			LoadSetting(soundVolumeKey, &soundVolume, 0, 100);
+			ApplyVolumes();
+		}
+	}
+
+	void UpdateVolumes() {
+		if (!volumesLoaded) {
+			LoadVolumes();
+		}
+		// Changed in the engine's own settings menu
+		if (Audio().BGM_GetGlobalVolume() != bgmVolume) {
+			bgmVolume = Audio().BGM_GetGlobalVolume();
+			SaveSetting(bgmVolumeKey, bgmVolume);
+		}
+		if (Audio().SE_GetGlobalVolume() != soundVolume) {
+			soundVolume = Audio().SE_GetGlobalVolume();
+			SaveSetting(soundVolumeKey, soundVolume);
+		}
+		NotifyVolumes();
+	}
+
+	void SetVolumes(int master, int bgm, int sound) {
+		volumesLoaded = true;
+		masterVolume = std::clamp(master, 0, 100);
+		bgmVolume = std::clamp(bgm, 0, 100);
+		soundVolume = std::clamp(sound, 0, 100);
+		SaveSetting(masterVolumeKey, masterVolume);
+		SaveSetting(bgmVolumeKey, bgmVolume);
+		SaveSetting(soundVolumeKey, soundVolume);
+		ApplyVolumes();
+		// The website already shows these values
+		notifiedVolumes[0] = masterVolume;
+		notifiedVolumes[1] = bgmVolume;
+		notifiedVolumes[2] = soundVolume;
+	}
+
 	void LoadAll() {
 		for (const SettingItem& item : GetItems()) {
 			if (item.type == SettingType::Switch && item.boolTarget) {
@@ -93,10 +172,15 @@ namespace Settings
 				LoadSetting(item.name, item.intTarget, item.min, item.max);
 			}
 		}
+		ApplyVolumes();
+		volumesLoaded = true;
 	}
 
 	const std::vector<SettingItem>& GetItems() {
 		static const std::vector<SettingItem> items = {
+			{ masterVolumeKey, "Volume of all game sound", SettingType::Range, nullptr, &masterVolume, 0, 100, 5 },
+			{ bgmVolumeKey, "Volume of the background music", SettingType::Range, nullptr, &bgmVolume, 0, 100, 5 },
+			{ soundVolumeKey, "Volume of the sound effects", SettingType::Range, nullptr, &soundVolume, 0, 100, 5 },
 			{ "SFX sync", "Lets you hear sound effects that other players produce", SettingType::Switch, &sfxSync },
 			{ "Player collision", "Prevents your player from moving through other players", SettingType::Switch, &playerCollision },
 			{ "SFX distance", "Maximum distance at which you can hear players", SettingType::Range, nullptr, &sfxDistance, 4, 32, 1 },
@@ -149,6 +233,10 @@ namespace Settings
 			if (*item.intTarget < item.min) *item.intTarget = item.min;
 
 			SaveSetting(item.name, *item.intTarget);
+			if (item.intTarget == &masterVolume || item.intTarget == &bgmVolume || item.intTarget == &soundVolume) {
+				ApplyVolumes();
+				NotifyVolumes();
+			}
 			return result;
 		}
 		case SettingType::Action:
@@ -179,11 +267,18 @@ namespace Settings
 
 		const std::unordered_map<std::string, std::unordered_map<std::string, SettingTranslation>>& GetTranslations() {
 			static const std::unordered_map<std::string, std::unordered_map<std::string, SettingTranslation>> translations = {
+				{ "en", {
+					{ "Game SFX volume", { "SFX volume", "Volume of the sound effects" } },
+					{ "SFX volume", { "Players SFX volume", "Volume of the sound effects that other players produce" } }
+				} },
 				{ "es", {
+					{ "Master volume", { "Volumen general", "Volumen de todo el sonido del juego" } },
+					{ "BGM volume", { "Volumen de música", "Volumen de la música de fondo" } },
+					{ "Game SFX volume", { "Volumen de SFX", "Volumen de los efectos de sonido" } },
 					{ "SFX sync", { "Sincronizar SFX", "Te permite oír los efectos de sonido de otros jugadores" } },
 					{ "Player collision", { "Colisión de jugadores", "Impide que tu personaje atraviese a otros jugadores" } },
 					{ "SFX distance", { "Distancia de SFX", "Distancia máxima a la que puedes oír a otros jugadores" } },
-					{ "SFX volume", { "Volumen de SFX", "Volumen de los efectos de sonido de otros jugadores" } },
+					{ "SFX volume", { "Volumen de SFX de jugadores", "Volumen de los efectos de sonido de otros jugadores" } },
 					{ "Event movement synchronisation", { "Sincronizar movimiento NPC", "Permite que tú y otros jugadores vean los NPC en el mismo lugar" } },
 					{ "Own nametag", { "Nombre propio", "Te permite ver tu propio nombre" } },
 					{ "Nametags", { "Nombres de jugadores", "Te permite ver los nombres de los jugadores en el juego" } },
@@ -205,10 +300,13 @@ namespace Settings
 					{ "Click to walk", { "Clic para caminar", "Haz clic o toca el mapa para caminar; doble clic para usar lo que hay" } }
 				} },
 				{ "ru", {
+					{ "Master volume", { "Общая громкость", "Громкость всего звука игры" } },
+					{ "BGM volume", { "Громкость музыки", "Громкость фоновой музыки" } },
+					{ "Game SFX volume", { "Громкость звуков", "Громкость звуковых эффектов" } },
 					{ "SFX sync", { "Синхр. звуков (SFX)", "Позволяет слышать звуковые эффекты других игроков" } },
 					{ "Player collision", { "Столкновение игроков", "Не даёт вашему персонажу проходить сквозь других игроков" } },
 					{ "SFX distance", { "Дальность звуков", "Максимальная дистанция слышимости звуков игроков" } },
-					{ "SFX volume", { "Громкость звуков", "Громкость звуковых эффектов других игроков" } },
+					{ "SFX volume", { "Громкость звуков игроков", "Громкость звуковых эффектов других игроков" } },
 					{ "Event movement synchronisation", { "Синхр. движения NPC", "Вы и другие игроки видите NPC в одних и тех же местах" } },
 					{ "Own nametag", { "Своё имя", "Позволяет видеть своё имя над персонажем" } },
 					{ "Nametags", { "Имена игроков", "Позволяет видеть имена игроков в игре" } },

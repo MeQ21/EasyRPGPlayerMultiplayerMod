@@ -31,6 +31,18 @@ namespace Game_Multiplayer {
 			}
 		}
 
+		// Volume shown in the menu: it also changes from the website's sliders
+		int shownVolumes[3] = { -1, -1, -1 };
+
+		bool VolumesChanged() {
+			const int current[3] = { Settings::masterVolume, Settings::bgmVolume, Settings::soundVolume };
+			if (std::equal(current, current + 3, shownVolumes)) {
+				return false;
+			}
+			std::copy(current, current + 3, shownVolumes);
+			return true;
+		}
+
 		Font::SystemColor GetRightColor(const Settings::SettingItem& item) {
 			if (item.type == Settings::SettingType::Switch) {
 				return (item.boolTarget && *item.boolTarget) ? Font::SystemColor::ColorDefault : Font::SystemColor::ColorDisabled;
@@ -105,6 +117,7 @@ namespace Game_Multiplayer {
 		help_window.reset(new Window_Help(0, 0, SCREEN_TARGET_WIDTH, 32));
 		help_window->SetFont(Font::Tiny());
 		settings_window->SetHelpWindow(help_window.get());
+		VolumesChanged();
 		settings_window->Refresh();
 	}
 	void Scene_MultiplayerSettings::vUpdate() {
@@ -112,6 +125,9 @@ namespace Game_Multiplayer {
 			last_language = Settings::GetLanguage();
 			settings_window->Refresh();
 			settings_window->UpdateHelp();
+		}
+		if (VolumesChanged()) {
+			settings_window->Refresh();
 		}
 		settings_window->Update();
 		help_window->Update();
