@@ -326,6 +326,17 @@ void Scene_Map::vUpdate() {
 		return;
 	}
 
+	// M opens the map view and closes it again. It opens only when the game
+	// isn't busy with an event, a message or a teleport.
+	if (Input::IsRawKeyTriggered(Input::Keys::M)) {
+		if (map_view) {
+			map_view.reset();
+		} else if (!Game_Message::IsMessageActive() && !Main_Data::game_player->IsPendingTeleport() &&
+			!Game_Map::GetInterpreter().IsRunning()) {
+			OpenMapView();
+		}
+	}
+
 	std::optional<HiddenInput> hidden_input;
 	if (UpdateMapView()) {
 		hidden_input.emplace();
