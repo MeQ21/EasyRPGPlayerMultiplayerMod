@@ -30,7 +30,6 @@ Scene_Autosave::Scene_Autosave() :
 
 void Scene_Autosave::Start() {
 	CreateHelpWindow();
-	border_top = Scene_File::MakeBorderSprite(32);
 
 	fs = FileFinder::Save();
 
@@ -45,7 +44,6 @@ void Scene_Autosave::Start() {
 		file_windows.push_back(std::move(w));
 	}
 
-	border_bottom = Scene_File::MakeBorderSprite(Player::screen_height - 8);
 	up_arrow = Scene_File::MakeArrowSprite(false);
 	down_arrow = Scene_File::MakeArrowSprite(true);
 
