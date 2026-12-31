@@ -167,9 +167,12 @@ void setCurrentMapId(int map)
 {
 	currentMapId = map;
 	#ifdef __EMSCRIPTEN__
+	// The map's name in the game's map tree: the page's fallback when its
+	// maps.json has no location name for this map
+	std::string name(Game_Map::GetMapName(map));
 	EM_ASM({
-		window.parent.EasyRPGMultiplayer.setMapIdStatus(UTF8ToString($0));
-	}, std::to_string(map).c_str());
+		window.parent.EasyRPGMultiplayer.setMapIdStatus(UTF8ToString($0), UTF8ToString($1));
+	}, std::to_string(map).c_str(), name.c_str());
 	#endif
 }
 
