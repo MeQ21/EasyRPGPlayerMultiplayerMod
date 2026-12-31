@@ -291,9 +291,10 @@ void Game_System::ReloadSystemGraphic() {
 	//Multiplayer
 	sendPacket(OSystemPacket((std::string)GetSystemName()));
 	#ifdef __EMSCRIPTEN__
+	// The website draws its windows like the game's: stretch (0), tiled (1) or none (2)
 	EM_ASM({
-		window.parent.EasyRPGMultiplayer.setSystemTheme(UTF8ToString($0));
-	}, GetSystemName().data());
+		window.parent.EasyRPGMultiplayer.setSystemTheme(UTF8ToString($0), $1);
+	}, GetSystemName().data(), static_cast<int>(GetMessageStretch()));
 	#endif
 	Chat_Integrated::refresh();
 }
