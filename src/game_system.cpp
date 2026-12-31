@@ -282,6 +282,16 @@ void Game_System::OnChangeSystemGraphicReady(FileRequestResult* result) {
 	scene->spriteset->SystemGraphicUpdated();
 }
 
+// Tell the website the current theme, to draw its windows like the game's
+static void notifyWebsiteTheme() {
+	#ifdef __EMSCRIPTEN__
+	// Stretch (0), tiled (1) or none (2)
+	EM_ASM({
+		window.parent.EasyRPGMultiplayer.setSystemTheme(UTF8ToString($0), $1);
+	}, Main_Data::game_system->GetSystemName().data(), static_cast<int>(Main_Data::game_system->GetMessageStretch()));
+	#endif
+}
+
 void Game_System::ReloadSystemGraphic() {
 	FileRequestAsync* request = AsyncHandler::RequestFile("System", GetSystemName());
 	system_request_id = request->Bind(&Game_System::OnChangeSystemGraphicReady, this);
@@ -290,12 +300,7 @@ void Game_System::ReloadSystemGraphic() {
 	request->Start();
 	//Multiplayer
 	sendPacket(OSystemPacket((std::string)GetSystemName()));
-	#ifdef __EMSCRIPTEN__
-	// The website draws its windows like the game's: stretch (0), tiled (1) or none (2)
-	EM_ASM({
-		window.parent.EasyRPGMultiplayer.setSystemTheme(UTF8ToString($0), $1);
-	}, GetSystemName().data(), static_cast<int>(GetMessageStretch()));
-	#endif
+	notifyWebsiteTheme();
 	Chat_Integrated::refresh();
 }
 
@@ -304,6 +309,7 @@ void Game_System::SetSystemGraphic(const std::string& new_system_name,
 		lcf::rpg::System::Font font) {
 
 	bool changed = (GetSystemName() != new_system_name);
+	bool stretch_changed = (GetMessageStretch() != message_stretch);
 
 	data.graphics_name = new_system_name;
 	data.message_stretch = message_stretch;
@@ -311,6 +317,9 @@ void Game_System::SetSystemGraphic(const std::string& new_system_name,
 
 	if (changed) {
 		ReloadSystemGraphic();
+	} else if (stretch_changed) {
+		// Same graphic drawn another way: the website follows
+		notifyWebsiteTheme();
 	}
 }
 
