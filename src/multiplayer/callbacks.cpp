@@ -265,5 +265,6 @@ EMSCRIPTEN_BINDINGS(my_module) {
 	emscripten::function("unmutePlayer", &unmutePlayerById);
 	emscripten::function("setMutedPlayers", &setMutedPlayers);
 	emscripten::function("getPartyState", &MultiplayerParty::GetPartyStateJson);
+	emscripten::function("reconnect", &ConnectionReconnect);
 }
 #endif

@@ -484,7 +484,7 @@ void ConnectionUpdate()
 				emscripten_websocket_deinitialize();
 				emsocket = 0;
 			}
-			Connect(getServerURL(), getGameName(), g_credentials);
+			Connect(getServerURL(), getGameName(), getCredentials());
 			reconnectTimeout = 300;
 			EM_ASM({
 				window.parent.EasyRPGMultiplayer.setConnection(false);
@@ -641,14 +641,36 @@ void ConnectionClose()
 
 void ConnectionReconnect()
 {
+	if (!IsMultiplayerStarted()) {
+		return;
+	}
 	ClearPendingDataPackets();
 	playerAccounts.clear();
+	MultiplayerCharacter::ClearCharacters();
 	#ifdef __EMSCRIPTEN__
-	// Closes the sockets, ConnectionUpdate opens a new connection
-	emscripten_websocket_deinitialize();
+	if (emsocket != 0) {
+		emscripten_websocket_deinitialize();
+		emsocket = 0;
+	}
+	if (wasConnected) {
+		Chat_Integrated::setStatusConnection(false);
+		wasConnected = false;
+	}
+	sentInitialState = false;
+	EM_ASM({
+		window.parent.EasyRPGMultiplayer.setConnection(false);
+	});
+	Connect(getServerURL(), getGameName(), getCredentials());
+	reconnectTimeout = 300;
 	#else
+	g_credentials = getCredentials();
 	if (webSocketPtr) {
 		webSocketPtr->stop();
+		if (!g_credentials.authToken.empty()) {
+			webSocketPtr->setExtraHeaders({{"Cookie", "auth_token=" + g_credentials.authToken}});
+		} else {
+			webSocketPtr->setExtraHeaders({});
+		}
 		webSocketPtr->start();
 	}
 	#endif
