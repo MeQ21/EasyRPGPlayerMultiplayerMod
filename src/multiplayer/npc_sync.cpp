@@ -19,6 +19,7 @@
 #include "game_map.h"
 #include "game_player.h"
 #include "main_data.h"
+#include "sync_rules.h"
 
 namespace NpcSync {
 
@@ -43,7 +44,9 @@ namespace NpcSync {
 	void registerEvent(uint16_t eventId) 
 	{
 		registeredEvents.insert(eventId);
-		sendEventOwnershipRequest(eventId);
+		if (!isEventMovementBlacklisted(eventId)) {
+			sendEventOwnershipRequest(eventId);
+		}
 	}
 	void unregisterEvent(uint16_t eventId) 
 	{
@@ -54,13 +57,56 @@ namespace NpcSync {
 	}
 	bool isEventMovementControlledByThisClient(uint16_t eventId) 
 	{
-		return controlledEvents.find(eventId) != controlledEvents.end();
+		return !isEventMovementBlacklisted(eventId) &&
+			controlledEvents.find(eventId) != controlledEvents.end();
+	}
+
+	bool isEventMovementBlacklisted(uint16_t eventId)
+	{
+		return IsEventMovementBlacklisted(Game_Map::GetMapId(), eventId);
+	}
+
+	void refreshEventMovementBlacklist(const std::vector<uint16_t>& unblacklistedEventIds)
+	{
+		std::vector<uint16_t> toRelease;
+		for (uint16_t eventId : registeredEvents) {
+			if (isEventMovementBlacklisted(eventId)) {
+				if (controlledEvents.find(eventId) != controlledEvents.end()) {
+					toRelease.push_back(eventId);
+				}
+				eventPositions.erase(eventId);
+				eventsPlayersToMoveAwayFrom.erase(eventId);
+				eventsPlayersToMoveTowards.erase(eventId);
+			}
+		}
+		for (uint16_t eventId : toRelease) {
+			sendEventOwnershipRelease(eventId);
+		}
+		for (uint16_t eventId : unblacklistedEventIds) {
+			if (registeredEvents.find(eventId) == registeredEvents.end() ||
+				controlledEvents.find(eventId) != controlledEvents.end()) {
+				continue;
+			}
+			const auto moveType = currentMoveTypes.find(eventId);
+			if (moveType != currentMoveTypes.end() &&
+				(moveType->second == lcf::rpg::EventPage::MoveType_random ||
+				 moveType->second == lcf::rpg::EventPage::MoveType_toward ||
+				 moveType->second == lcf::rpg::EventPage::MoveType_away)) {
+				const int type = moveType->second;
+				currentMoveTypes.erase(moveType);
+				setEventMoveType(eventId, type);
+			}
+		}
 	}
 
 	void setEventMovementControl(uint16_t eventId, bool control) 
 	{
 		if (control) 
 		{
+			if (isEventMovementBlacklisted(eventId)) {
+				sendEventOwnershipRelease(eventId);
+				return;
+			}
 			controlledEvents.insert(eventId);
 		} 
 		else 
@@ -77,7 +123,9 @@ namespace NpcSync {
 	{
 		for (uint16_t eventId : registeredEvents) 
 		{
-			sendEventOwnershipRequest(eventId);
+			if (!isEventMovementBlacklisted(eventId)) {
+				sendEventOwnershipRequest(eventId);
+			}
 		}
 	}
 	void clearAllEvents() 
@@ -94,6 +142,16 @@ namespace NpcSync {
 
 	void setEventMoveType(uint16_t eventId, int moveType) 
 	{
+		if (isEventMovementBlacklisted(eventId)) {
+			currentMoveTypes[eventId] = moveType;
+			if (controlledEvents.find(eventId) != controlledEvents.end()) {
+				sendEventOwnershipRelease(eventId);
+			}
+			eventPositions.erase(eventId);
+			eventsPlayersToMoveAwayFrom.erase(eventId);
+			eventsPlayersToMoveTowards.erase(eventId);
+			return;
+		}
 		auto it = currentMoveTypes.find(eventId);
 		
 		if (it != currentMoveTypes.end() && it->second == moveType)
@@ -147,6 +205,9 @@ namespace NpcSync {
 
 	std::shared_ptr<MultiplayerCharacter> closestPlayerMovementTargetExists(int x, int y, uint16_t eventId, bool& towardsOut, uint64_t& playerIdOut) 
 	{
+		if (isEventMovementBlacklisted(eventId)) {
+			return nullptr;
+		}
 		std::shared_ptr<MultiplayerCharacter> closestPlayerWithMovementTarget = nullptr;
 		float closestDistance = std::numeric_limits<float>::max();
 
@@ -189,20 +250,27 @@ namespace NpcSync {
 	}
 	void handleEventOwnershipPacket(uint16_t eventId) 
 	{
+		if (isEventMovementBlacklisted(eventId)) {
+			sendEventOwnershipRelease(eventId);
+			return;
+		}
 		controlledEvents.insert(eventId);
 	}
 	void handlePacketEventToMoveTowardsPlayer(uint16_t eventId, uint64_t playerId) 
 	{
+		if (isEventMovementBlacklisted(eventId)) return;
 		eventsPlayersToMoveTowards[eventId].insert(playerId);
 		eventsPlayersToMoveAwayFrom[eventId].erase(playerId);
 	}
 	void handlePacketEventToMoveAwayFromPlayer(uint16_t eventId, uint64_t playerId) 
 	{
+		if (isEventMovementBlacklisted(eventId)) return;
 		eventsPlayersToMoveAwayFrom[eventId].insert(playerId);
 		eventsPlayersToMoveTowards[eventId].erase(playerId);
 	}
 	void handlePacketEventToMoveRandomly(uint16_t eventId, uint64_t playerId) 
 	{
+		if (isEventMovementBlacklisted(eventId)) return;
 		eventsPlayersToMoveAwayFrom[eventId].erase(playerId);
 		eventsPlayersToMoveTowards[eventId].erase(playerId);
 	}
@@ -248,6 +316,7 @@ namespace NpcSync {
 	
 	void handlePacketEventMovement(uint16_t eventId, uint16_t x, uint16_t y) 
 	{
+		if (isEventMovementBlacklisted(eventId)) return;
 		eventPositions[eventId] = std::make_pair(x, y);
 	}
 

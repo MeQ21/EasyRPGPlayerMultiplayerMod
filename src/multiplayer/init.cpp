@@ -1,314 +1,33 @@
 #include "init.h"
-#include <cstring>
+
+#include "change_logging.h"
 #include "connection.h"
-#include "datapacketshandler.h"
+#include "multiplayercharacter.h"
+#include "multiplayerstate.h"
+#include "npc_sync.h"
 #include "output.h"
 #include "packets/mappacket.h"
-#include "multiplayer/multiplayercharacter.h"
-#include "multiplayer/npc_sync.h"
 #include "packets/positionpacket.h"
+#include "runtime_config.h"
+#include "settings.h"
+#include "sync_rules.h"
+#include "textbubble.h"
+#include "chat_integrated.h"
+#include "event_id_display.h"
+#include "main_data.h"
+#include "playertracker.h"
+#include "typingbubble.h"
+#include "teleport_finder.h"
+
 #ifdef __EMSCRIPTEN__
-#include <emscripten.h>
 #include <lcf/data.h>
 #include "async_handler.h"
 #endif
-#include "settings.h"
-#include "multiplayerstate.h"
-#include "event_id_display.h"
-#include "textbubble.h"
-#include "typingbubble.h"
-#include "main_data.h"
-#include "drawable_mgr.h"
-#include "scene.h"
-#include "chat_integrated.h"
-#include "game_switches.h"
-#include "game_variables.h"
-#include "playertracker.h"
-#include "multiplayer/teleport_finder.h"
-#include <map>
-#include <nlohmann/json.hpp>
-#include <unordered_map>
-
-#ifdef __EMSCRIPTEN__
-std::string getGameName()
-{
-	const char* result = emscripten_run_script_string(
-		"new URLSearchParams(window.location.search).get('game') || ''"
-	);
-
-	return result ? result : "";
-}
-bool isIntegratedChatEnabled()
-{
-	const char* result = emscripten_run_script_string(
-		"new URLSearchParams(window.location.search).has('integrated-chat') ? '1' : '0'"
-	);
-	return result && std::strcmp(result, "1") == 0;
-}
-std::string getServerURL() 
-{
-	const char* result = emscripten_run_script_string(
-		"window.parent.getServerURL()"
-	);
-	return result ? result : "";
-}
-
-Credentials getCredentials()
-{
-    Credentials creds;
-    const char* authToken = emscripten_run_script_string(
-        "window.parent.EasyRPGMultiplayer.getAuthToken ? window.parent.EasyRPGMultiplayer.getAuthToken() : ''"
-    );
-    if (authToken && strlen(authToken) > 0) {
-        creds.authToken = authToken;
-    }
-    
-    const char* accountIdStr = emscripten_run_script_string(
-        "window.parent.EasyRPGMultiplayer.getAccountId ? window.parent.EasyRPGMultiplayer.getAccountId() : ''"
-    );
-    if (accountIdStr && strlen(accountIdStr) > 0) {
-        creds.accountId = strtoull(accountIdStr, nullptr, 10);
-    }
-    
-    const char* accountType = emscripten_run_script_string(
-        "window.parent.EasyRPGMultiplayer.getAccountType ? window.parent.EasyRPGMultiplayer.getAccountType() : ''"
-    );
-    if (accountType && strlen(accountType) > 0) {
-        creds.accountType = accountType;
-    }
-    
-    const char* username = emscripten_run_script_string(
-        "window.parent.EasyRPGMultiplayer.getUsername ? window.parent.EasyRPGMultiplayer.getUsername() : ''"
-    );
-    if (username && strlen(username) > 0) {
-        creds.username = username;
-    }
-    
-    const char* guestUuid = emscripten_run_script_string(
-        "window.parent.EasyRPGMultiplayer.getGuestUuid ? window.parent.EasyRPGMultiplayer.getGuestUuid() : ''"
-    );
-    if (guestUuid && strlen(guestUuid) > 0) {
-        creds.guestUuid = guestUuid;
-    }
-    
-    return creds;
-}
-#else
-
-std::string getGameName() 
-{
-	/*TO-DO: implement*/
-	return "yumenikki";
-}
-std::string getServerURL() 
-{
-	return "ws://localhost:4040";
-}
-
-Credentials getCredentials()
-{
-    return Credentials();
-}
-#endif
-
-std::deque<std::unique_ptr<TextBubble>> ownTextBubbles;
-
-void CreateOwnTextBubble(const std::string& text) 
-{
-	auto old_list = &DrawableMgr::GetLocalList();
-	auto scene_map = Scene::Find(Scene::SceneType::Map);
-	if (scene_map) {
-		DrawableMgr::SetLocalList(&scene_map->GetDrawableList());
-	}
-	if(!ownTextBubbles.empty()) 
-	{
-		ownTextBubbles.back()->FadeNow();
-	}
-	ownTextBubbles.emplace_back(std::make_unique<TextBubble>(text, Main_Data::game_player.get()));
-	if (scene_map) {
-		DrawableMgr::SetLocalList(old_list);
-	}
-}
-
-void UpdateOwnTextBubbles() 
-{
-	auto old_list = &DrawableMgr::GetLocalList();
-	auto scene_map = Scene::Find(Scene::SceneType::Map);
-	if (scene_map) {
-		DrawableMgr::SetLocalList(&scene_map->GetDrawableList());
-	}
-	for(auto& textBubble : ownTextBubbles) 
-	{
-		textBubble->Update();
-	}
-	while (!ownTextBubbles.empty())
-	{
-		TextBubble& textBubble = *ownTextBubbles.front().get();
-		if(textBubble.GetShouldBeDestroyed()) 
-		{
-			ownTextBubbles.pop_front();
-		}
-		else 
-		{
-			break;
-		}
-	}
-	if (scene_map) {
-		DrawableMgr::SetLocalList(old_list);
-	}
-}
 
 namespace {
 bool multiplayerStarted = false;
-using MuteSet = std::map<int, std::string>;
-MuteSet mutedVariables;
-MuteSet mutedSwitches;
-Game_Switches* hookedSwitches = nullptr;
-Game_Switches::WriteHook previousSwitchWriteHook = nullptr;
-Game_Variables* hookedVariables = nullptr;
-Game_Variables::WriteHook previousVariableWriteHook = nullptr;
-std::unordered_map<int, bool> lastSwitchValues;
-
-bool IsMuted(const MuteSet& mutes, int id)
-{
-	return mutes.find(id) != mutes.end();
-}
-
-std::string SerializeMuteList(const MuteSet& mutes)
-{
-	nlohmann::json result = nlohmann::json::array();
-	for (const auto& [id, description] : mutes) {
-		result.push_back({
-			{ "id", id },
-			{ "description", description }
-		});
-	}
-	return result.dump();
-}
-
-void OnSwitchChanged(int id)
-{
-	if (previousSwitchWriteHook) {
-		previousSwitchWriteHook(id);
-	}
-
-	if (!Main_Data::game_switches) {
-		return;
-	}
-
-	const bool value = Main_Data::game_switches->Get(id);
-	const auto previous = lastSwitchValues.find(id);
-	const bool oldValue = previous != lastSwitchValues.end() && previous->second;
-	lastSwitchValues[id] = value;
-	if (!multiplayerStarted || !Settings::logVariableSwitchChanges ||
-		oldValue == value || IsMuted(mutedSwitches, id)) {
-		return;
-	}
-
-	std::string name(Main_Data::game_switches->GetName(id));
-	std::string label = "Switch #" + std::to_string(id);
-	if (!name.empty()) {
-		label += " (" + name + ")";
-	}
-	ShowSystemMessage(label + ": " + (oldValue ? "ON" : "OFF") + " -> " + (value ? "ON" : "OFF"));
-}
-
-bool OnVariableChanged(int id, Game_Variables::Var_t value)
-{
-	const Game_Variables::Var_t oldValue = Main_Data::game_variables
-		? Main_Data::game_variables->Get(id)
-		: value;
-	if (previousVariableWriteHook && !previousVariableWriteHook(id, value)) {
-		return false;
-	}
-
-	if (multiplayerStarted && Settings::logVariableSwitchChanges &&
-		!IsMuted(mutedVariables, id) &&
-		Main_Data::game_variables && oldValue != value) {
-		std::string name(Main_Data::game_variables->GetName(id));
-		std::string label = "Variable #" + std::to_string(id);
-		if (!name.empty()) {
-			label += " (" + name + ")";
-		}
-		ShowSystemMessage(
-			label + ": " + std::to_string(oldValue) + " -> " + std::to_string(value));
-	}
-	return true;
-}
-
-void InstallChangeLogHooks()
-{
-	if (Main_Data::game_switches && hookedSwitches != Main_Data::game_switches.get()) {
-		hookedSwitches = Main_Data::game_switches.get();
-		previousSwitchWriteHook = hookedSwitches->SetWriteHook(OnSwitchChanged);
-	}
-	if (Main_Data::game_switches) {
-		lastSwitchValues.clear();
-		for (int id = 1; id <= Main_Data::game_switches->GetSize(); ++id) {
-			lastSwitchValues.emplace(id, Main_Data::game_switches->Get(id));
-		}
-	}
-
-	if (Main_Data::game_variables && hookedVariables != Main_Data::game_variables.get()) {
-		hookedVariables = Main_Data::game_variables.get();
-		previousVariableWriteHook = hookedVariables->SetWriteHook(OnVariableChanged);
-	}
-}
-}
-
-bool MuteVariable(int id, const std::string& description)
-{
-	if (id <= 0) {
-		return false;
-	}
-	mutedVariables[id] = description;
-	return true;
-}
-
-bool MuteSwitch(int id, const std::string& description)
-{
-	if (id <= 0) {
-		return false;
-	}
-	mutedSwitches[id] = description;
-	return true;
-}
-
-std::string GetMutedVariableList()
-{
-	return SerializeMuteList(mutedVariables);
-}
-
-std::string GetMutedSwitchList()
-{
-	return SerializeMuteList(mutedSwitches);
-}
-
-bool IsMultiplayerStarted()
-{
-	return multiplayerStarted;
-}
-
-void MultiplayerStart()
-{
-	if (multiplayerStarted) {
-		return;
-	}
-	multiplayerStarted = true;
-	Output::Debug("[Multiplayer] Multiplayer start");
-	Settings::LoadAll();
-	InstallChangeLogHooks();
-	Settings::SyncLanguage();
-#ifdef __EMSCRIPTEN__
-	Chat_Integrated::SetEnabled(isIntegratedChatEnabled());
-#endif
-	Credentials creds = getCredentials();
-	Connect(getServerURL(), getGameName(), creds);
-	Output::Debug("[Multiplayer] Multiplayer started");
-}
 
 #ifdef __EMSCRIPTEN__
-namespace {
 void PreloadBattleSprites()
 {
 	static bool preloaded = false;
@@ -328,20 +47,43 @@ void PreloadBattleSprites()
 		}
 	}
 }
-}
 #endif
+}
 
-void ChangeMap(int map) 
+bool IsMultiplayerStarted()
 {
+	return multiplayerStarted;
+}
+
+void MultiplayerStart()
+{
+	if (multiplayerStarted) {
+		return;
+	}
+	multiplayerStarted = true;
+	Output::Debug("[Multiplayer] Multiplayer start");
+	Settings::LoadAll();
+	InstallChangeLogHooks();
+	Settings::SyncLanguage();
+#ifdef __EMSCRIPTEN__
+	Chat_Integrated::SetEnabled(IsIntegratedChatEnabled());
+#endif
+	Connect(getServerURL(), getGameName(), getCredentials());
+	Output::Debug("[Multiplayer] Multiplayer started");
+}
+
+void ChangeMap(int map)
+{
+	ClearPendingEventPages();
 	MultiplayerStart();
 #ifdef __EMSCRIPTEN__
 	PreloadBattleSprites();
 #endif
 	OPositionPacket positionPacket(
-		Main_Data::game_player->GetX(), 
-		Main_Data::game_player->GetY(), 
-		NpcSync::isCoveredAt(Main_Data::game_player->GetX(), Main_Data::game_player->GetY()), 
-		Main_Data::game_player->GetFacing(), 
+		Main_Data::game_player->GetX(),
+		Main_Data::game_player->GetY(),
+		NpcSync::isCoveredAt(Main_Data::game_player->GetX(), Main_Data::game_player->GetY()),
+		Main_Data::game_player->GetFacing(),
 		Main_Data::game_player->GetFacing()
 	);
 	sendPacket(positionPacket);
@@ -352,19 +94,19 @@ void ChangeMap(int map)
 	resetOwnNametag();
 	Chat_Integrated::refresh();
 	Chat_Integrated::setStatusRoom(map);
-	if(trackerRenderer == nullptr) {
+	if (trackerRenderer == nullptr) {
 		trackerRenderer = std::make_unique<PlayerTracker>();
 	}
 	trackerRenderer->ResetLastPositions();
 	NpcSync::sendAllEventsLayers();
+	SendInitialEventPageSync();
 }
 
-void MultiplayerUpdate() 
+void MultiplayerUpdate()
 {
 	ConnectionUpdate();
 	NpcSync::updateCoverCache();
-	//OPositionPacket sends cover info instead
-	//NpcSync::updateOwnCover();
+	// OPositionPacket sends cover info instead.
 	MultiplayerCharacter::UpdateCharacters();
 	Multiplayer::UpdateTeleportDirections();
 	Multiplayer::UpdateTeleportPath();
@@ -378,10 +120,10 @@ void MultiplayerUpdate()
 	Chat_Integrated::update();
 }
 
-void MultiplayerClose() 
+void MultiplayerClose()
 {
 	ConnectionClose();
-	mutedVariables.clear();
-	mutedSwitches.clear();
+	ResetSyncRulesState();
+	ClearChangeLogMutes();
 	multiplayerStarted = false;
 }

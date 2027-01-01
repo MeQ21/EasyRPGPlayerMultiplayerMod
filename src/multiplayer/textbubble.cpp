@@ -6,6 +6,7 @@
 #include "main_data.h"
 #include "drawable_mgr.h"
 #include "scene_map.h"
+#include "scene.h"
 #include "game_system.h"
 #include "game_screen.h"
 #include "cache.h"
@@ -13,6 +14,7 @@
 #include "settings.h"
 #include "utils.h"
 #include <algorithm>
+#include <memory>
 #include <vector>
 
 const int textBubbleOffset = 42;
@@ -245,4 +247,67 @@ void TextBubble::FadeNow()
 	if (Settings::chatBubbleFloatSpeed > 0) {
 		this->frame += 4 * 8 / Settings::chatBubbleFloatSpeed;
 	}
+}
+
+void TextBubbleList::Add(const std::string& text, const Game_Character* character)
+{
+	if (!bubbles.empty()) {
+		bubbles.back()->FadeNow();
+	}
+	auto old_list = &DrawableMgr::GetLocalList();
+	auto scene_map = Scene::Find(Scene::SceneType::Map);
+	if (scene_map) {
+		DrawableMgr::SetLocalList(&scene_map->GetDrawableList());
+	}
+	bubbles.push_back(std::make_unique<TextBubble>(text, character));
+	if (scene_map) {
+		DrawableMgr::SetLocalList(old_list);
+	}
+}
+
+void TextBubbleList::Update()
+{
+	auto old_list = &DrawableMgr::GetLocalList();
+	auto scene_map = Scene::Find(Scene::SceneType::Map);
+	if (scene_map) {
+		DrawableMgr::SetLocalList(&scene_map->GetDrawableList());
+	}
+	for (auto it = bubbles.begin(); it != bubbles.end();) {
+		(*it)->Update();
+		if ((*it)->GetShouldBeDestroyed()) {
+			it = bubbles.erase(it);
+		} else {
+			++it;
+		}
+	}
+	if (scene_map) {
+		DrawableMgr::SetLocalList(old_list);
+	}
+}
+
+void TextBubbleList::Clear()
+{
+	auto old_list = &DrawableMgr::GetLocalList();
+	auto scene_map = Scene::Find(Scene::SceneType::Map);
+	if (scene_map) {
+		DrawableMgr::SetLocalList(&scene_map->GetDrawableList());
+	}
+	bubbles.clear();
+	if (scene_map) {
+		DrawableMgr::SetLocalList(old_list);
+	}
+}
+
+namespace {
+TextBubbleList ownTextBubbles;
+}
+
+void CreateOwnTextBubble(const std::string& text)
+{
+	ownTextBubbles.Add(text, Main_Data::game_player.get());
+}
+
+void UpdateOwnTextBubbles()
+{
+	ownTextBubbles.Update();
 }

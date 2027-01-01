@@ -43,6 +43,7 @@ namespace Settings
 	extern bool eventIds;
 	extern bool clickToWalk;
 	extern bool logVariableSwitchChanges;
+	extern bool variableSwitchSyncEnabled;
 
 	enum class SettingType { Switch, Range, Action };
 
@@ -85,6 +86,8 @@ namespace Settings
 	// website when the volume changed. SetVolumes is called by the website.
 	void UpdateVolumes();
 	void SetVolumes(int master, int bgm, int sound);
+	void SetVariableSwitchSyncEnabled(bool enabled);
+	bool GetVariableSwitchSyncEnabled();
 
 	// The settings entries shown in the multiplayer settings menu.
 	const std::vector<SettingItem>& GetItems();

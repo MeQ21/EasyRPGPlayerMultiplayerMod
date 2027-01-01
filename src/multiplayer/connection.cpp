@@ -14,9 +14,9 @@
 #include "packets/disconnectpacket.h"
 #include "datapacketshandler.h"
 #include "init.h"
+#include "runtime_config.h"
 #include "multiplayerstate.h"
 #include "multiplayerparty.h"
-#include "credentials.h"
 #include "chat_integrated.h"
 #ifdef __EMSCRIPTEN__
 #include <emscripten/websocket.h>

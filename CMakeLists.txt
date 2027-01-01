@@ -564,6 +564,13 @@ add_library(${PROJECT_NAME} OBJECT
 	src/multiplayer/connection.h
 	src/multiplayer/init.cpp
 	src/multiplayer/credentials.h
+	src/multiplayer/runtime_config.h
+	src/multiplayer/runtime_config.cpp
+	src/multiplayer/change_logging.h
+	src/multiplayer/change_logging.cpp
+	src/multiplayer/sync_rules.h
+	src/multiplayer/sync_rules.cpp
+	src/multiplayer/config_ids.h
 	src/multiplayer/multiplayercharacter.h
 	src/multiplayer/connection.cpp
 	src/multiplayer/init.h

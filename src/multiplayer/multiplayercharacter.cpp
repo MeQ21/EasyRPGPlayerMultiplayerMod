@@ -225,23 +225,8 @@ void MultiplayerCharacter::Update()
 		//this->SetFacing(facing);
 	}
 
-	// Update and remove message bubbles
 	auto scene_map = Scene::Find(Scene::SceneType::Map);
-	 for (auto it = text_bubbles.begin(); it != text_bubbles.end(); ) {
-		  it->get()->Update();
-		  if (it->get()->GetShouldBeDestroyed()) {
-			auto old_list = &DrawableMgr::GetLocalList();
-			if (scene_map) {
-				DrawableMgr::SetLocalList(&scene_map->GetDrawableList());
-			}
-				it = text_bubbles.erase(it);
-			if (scene_map) {
-				DrawableMgr::SetLocalList(old_list);
-			}
-		  } else {
-				++it;
-		  }
-	 }
+	text_bubbles.Update();
 
 	if (typing_bubble) {
 		if (!Settings::typingStatusAnimation) {
@@ -342,7 +327,7 @@ MultiplayerCharacter::~MultiplayerCharacter()
 	nametag_sprite.reset();
 	offscreen_arrow_sprite.reset();
 	battle_animations.clear();
-	text_bubbles.clear();
+	text_bubbles.Clear();
 	typing_bubble.reset();
 	for (int i = 0; i < ACTOR_SLOTS; i++) 
 	{
@@ -651,22 +636,7 @@ std::vector<Game_Actor*> MultiplayerCharacter::GetAllParties()
 
 void MultiplayerCharacter::CreateMessageBubble(const std::string text) 
 {
-	if(text_bubbles.empty() == false) 
-	{
-		text_bubbles.back()->FadeNow();
-	}
-	auto old_list = &DrawableMgr::GetLocalList();
-	auto scene_map = Scene::Find(Scene::SceneType::Map);
-	if (scene_map) {
-		DrawableMgr::SetLocalList(&scene_map->GetDrawableList());
-	}
-
-	// Create a new TextBubble and add it to the list
-	text_bubbles.push_back(std::make_unique<TextBubble>(text, this));
-
-	if (scene_map) {
-		DrawableMgr::SetLocalList(old_list);
-	}
+	text_bubbles.Add(text, this);
 }
 
 void MultiplayerCharacter::ShowBattleAnimation(int animation_id, bool global, int start_frame)

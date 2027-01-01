@@ -66,6 +66,8 @@ public:
 	 * Re-checks active pages and sets up new page on change.
 	 */
 	void RefreshPage();
+	bool SetSynchronizedPage(int page);
+	int GetActivePageNumber() const;
 
 	/**
 	 * Gets event ID.
@@ -177,6 +179,8 @@ private:
 	bool CheckEventAutostart();
 	bool CheckEventCollision();
 	void SetMaxStopCountForRandom();
+	void UpdateEventLoggingState();
+	bool SetPage(const lcf::rpg::EventPage* new_page, bool sync);
 
 	/**
 	 * Moves on a random route.
@@ -226,6 +230,11 @@ private:
 
 	const lcf::rpg::Event* event = nullptr;
 	const lcf::rpg::EventPage* page = nullptr;
+	bool eventLoggingStateInitialized = false;
+	int lastLoggedPage = 0;
+	int lastLoggedFacing = 0;
+	int lastLoggedX = 0;
+	int lastLoggedY = 0;
 	std::unique_ptr<Game_Interpreter_Map> interpreter;
 
 	friend class Game_Interpreter_Inspector;

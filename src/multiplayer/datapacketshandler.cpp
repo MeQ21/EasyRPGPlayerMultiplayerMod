@@ -3,6 +3,10 @@
 #include "output.h"
 #include "multiplayercharacter.h"
 #include "datapacketshandler.h"
+#include "sync_rules.h"
+#include "game_map.h"
+#include "game_event.h"
+#include "packets/datapacket.h"
 #include "packets/positionpacket.h"
 #include "packets/movespeedpacket.h"
 #include "packets/facingpacket.h"
@@ -327,7 +331,70 @@ void HandleDataPacket(unsigned char* packetData, int byteLength)
 		ShowConnectionInfo(packetHeader.ownerId, true);
 	}
 	break;
-
+	case DataPacketSlot::variablesync:
+	{
+		if (byteLength != static_cast<int>(sizeof(IDataPacket) + sizeof(uint16_t) + sizeof(int32_t))) {
+			return;
+		}
+		uint16_t id = 0;
+		int32_t value = 0;
+		const unsigned char* payload = packetData + sizeof(IDataPacket);
+		memcpy(&id, payload, sizeof(id));
+		memcpy(&value, payload + sizeof(id), sizeof(value));
+		ApplyVariableSync(id, value);
+	}
+	break;
+	case DataPacketSlot::switchsync:
+	{
+		if (byteLength != static_cast<int>(sizeof(IDataPacket) + sizeof(uint16_t) + sizeof(uint8_t))) {
+			return;
+		}
+		uint16_t id = 0;
+		uint8_t value = 0;
+		const unsigned char* payload = packetData + sizeof(IDataPacket);
+		memcpy(&id, payload, sizeof(id));
+		memcpy(&value, payload + sizeof(id), sizeof(value));
+		if (value <= 1) {
+			ApplySwitchSync(id, value != 0);
+		}
+	}
+	break;
+	case DataPacketSlot::eventpagesync:
+	{
+		if (packetHeader.scope != DataPacketScope::map ||
+			byteLength != static_cast<int>(sizeof(IDataPacket) + sizeof(uint16_t) * 2)) {
+			return;
+		}
+		uint16_t eventId = 0;
+		uint16_t page = 0;
+		const unsigned char* payload = packetData + sizeof(IDataPacket);
+		memcpy(&eventId, payload, sizeof(eventId));
+		memcpy(&page, payload + sizeof(eventId), sizeof(page));
+		if (packetHeader.ownerId != 0 &&
+			packetHeader.ownerId == MultiplayerParty::GetOwnPlayerId()) {
+			break;
+		}
+		ApplyEventPageSync(eventId, page);
+	}
+	break;
+	case DataPacketSlot::syncrulesupdate:
+	{
+		if (packetHeader.scope != DataPacketScope::game || packetHeader.ownerId != 0 ||
+			byteLength <= static_cast<int>(sizeof(IDataPacket)) ||
+			byteLength > static_cast<int>(sizeof(IDataPacket) + 1024)) {
+			return;
+		}
+		const std::string update(
+			reinterpret_cast<const char*>(packetData + sizeof(IDataPacket)),
+			byteLength - sizeof(IDataPacket)
+		);
+		#ifdef __EMSCRIPTEN__
+		EM_ASM({
+			window.parent.EasyRPGMultiplayer.receiveSyncRulesUpdate(UTF8ToString($0));
+		}, update.c_str());
+		#endif
+	}
+	break;
 	case DataPacketSlot::chatmsg:
 	{
 		// The message part is sent only as long as the text

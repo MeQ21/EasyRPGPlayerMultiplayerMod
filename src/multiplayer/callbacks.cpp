@@ -6,7 +6,9 @@
 #include "settings.h"
 #include "multiplayerstate.h"
 #include "multiplayerparty.h"
-#include "init.h"
+#include "change_logging.h"
+#include "sync_rules.h"
+#include "textbubble.h"
 #include "multiplayercharacter.h"
 #include "output.h"
 #include "main_data.h"
@@ -268,6 +270,16 @@ EMSCRIPTEN_BINDINGS(my_module) {
 	emscripten::function("muteSwitch", &MuteSwitch);
 	emscripten::function("getMutedVariableList", &GetMutedVariableList);
 	emscripten::function("getMutedSwitchList", &GetMutedSwitchList);
+	emscripten::function("setVariableSyncWhitelist", &SetVariableSyncWhitelist);
+	emscripten::function("setSwitchSyncWhitelist", &SetSwitchSyncWhitelist);
+	emscripten::function("setMutedVariables", &SetMutedVariables);
+	emscripten::function("setMutedSwitches", &SetMutedSwitches);
+	emscripten::function("setEventLoggingConfiguration", &SetEventLoggingConfiguration);
+	emscripten::function("setEventPageSyncConfiguration", &SetEventPageSyncConfiguration);
+	emscripten::function("setEventMovementSyncBlacklist", &SetEventMovementSyncBlacklist);
+	emscripten::function("setVariableSwitchSyncEnabled", &Settings::SetVariableSwitchSyncEnabled);
+	emscripten::function("getVariableSwitchSyncEnabled", &Settings::GetVariableSwitchSyncEnabled);
+	emscripten::function("sendInitialVariableSwitchSync", &SendInitialVariableSwitchSync);
 	emscripten::function("getPartyState", &MultiplayerParty::GetPartyStateJson);
 	emscripten::function("reconnect", &ConnectionReconnect);
 }

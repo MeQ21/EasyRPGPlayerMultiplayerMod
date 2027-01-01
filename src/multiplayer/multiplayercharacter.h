@@ -26,7 +26,7 @@ private:
 	std::queue<IPositionPacket> moveQueue;
 	int flashR, flashG, flashB, flashP, flashT;
 	Game_Actor* actors[ACTOR_SLOTS];
-    std::vector<std::unique_ptr<TextBubble>> text_bubbles;
+	TextBubbleList text_bubbles;
 	std::unique_ptr<TypingBubble> typing_bubble;
 	std::vector<std::unique_ptr<BattleAnimationMap>> battle_animations;
 

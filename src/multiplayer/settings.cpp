@@ -1,5 +1,6 @@
 #include "settings.h"
 #include "audio.h"
+#include "sync_rules.h"
 #include <algorithm>
 #include <cctype>
 #include <unordered_map>
@@ -35,6 +36,7 @@ namespace Settings
 	bool eventIds = false;
 	bool clickToWalk = true;
 	bool logVariableSwitchChanges = false;
+	bool variableSwitchSyncEnabled = true;
 	int chatBubbleFadeFrames = 60;
 	int chatBubbleFramesBeforeFade = 60;
 	int chatBubbleFloatSpeed = 4;
@@ -50,7 +52,12 @@ namespace Settings
 #ifdef __EMSCRIPTEN__
 		return EM_ASM_INT({
 			try {
-				const stored = window.localStorage.getItem("MultiplayerSettings[" + UTF8ToString($0) + "]");
+				const name = UTF8ToString($0);
+				const gameId = window.parent && window.parent.gameId;
+				const key = name === "Variable and switch synchronization" && gameId
+					? name + ":" + gameId
+					: name;
+				const stored = window.localStorage.getItem("MultiplayerSettings[" + key + "]");
 				if (stored === null) return $1;
 				if (stored === "true") return 1;
 				if (stored === "false") return 0;
@@ -82,7 +89,12 @@ namespace Settings
 #ifdef __EMSCRIPTEN__
 		EM_ASM({
 			try {
-				window.localStorage.setItem("MultiplayerSettings[" + UTF8ToString($0) + "]", String($1));
+				const name = UTF8ToString($0);
+				const gameId = window.parent && window.parent.gameId;
+				const key = name === "Variable and switch synchronization" && gameId
+					? name + ":" + gameId
+					: name;
+				window.localStorage.setItem("MultiplayerSettings[" + key + "]", String($1));
 			} catch (e) {}
 		}, name.c_str(), value);
 #else
@@ -166,6 +178,16 @@ namespace Settings
 		notifiedVolumes[2] = soundVolume;
 	}
 
+	void SetVariableSwitchSyncEnabled(bool enabled) {
+		variableSwitchSyncEnabled = enabled;
+		SaveSetting("Variable and switch synchronization", enabled ? 1 : 0);
+		SyncVariableSwitches();
+	}
+
+	bool GetVariableSwitchSyncEnabled() {
+		return variableSwitchSyncEnabled;
+	}
+
 	void LoadAll() {
 		for (const SettingItem& item : GetItems()) {
 			if (item.type == SettingType::Switch && item.boolTarget) {
@@ -208,7 +230,8 @@ namespace Settings
 			{ "Map and tile info", "Show the current map ID and your tile coordinates", SettingType::Switch, &mapInfoDisplay },
 			{ "Event IDs", "Show each event's ID above the event", SettingType::Switch, &eventIds },
 			{ "Click to walk", "Click or tap the map to walk there; double click to use what is there", SettingType::Switch, &clickToWalk },
-			{ "Log variable and switch changes", "Log variable and switch changes to chat", SettingType::Switch, &logVariableSwitchChanges }
+			{ "Log variable and switch changes", "Log variable and switch changes to chat", SettingType::Switch, &logVariableSwitchChanges },
+			{ "Variable and switch synchronization", "Synchronize whitelisted variables and switches with other players", SettingType::Switch, &variableSwitchSyncEnabled }
 		};
 		return items;
 	}
@@ -219,6 +242,9 @@ namespace Settings
 			if (item.boolTarget) {
 				*item.boolTarget = !*item.boolTarget;
 				SaveSetting(item.name, (int)*item.boolTarget);
+				if (item.boolTarget == &variableSwitchSyncEnabled) {
+					SyncVariableSwitches();
+				}
 			}
 			return ActionResult::Handled;
 		case SettingType::Range: {
@@ -303,7 +329,8 @@ namespace Settings
 					{ "Map and tile info", { "Información de mapa y casilla", "Muestra el ID del mapa actual y tus coordenadas de casilla" } },
 					{ "Event IDs", { "IDs de eventos", "Muestra el ID de cada evento encima del evento" } },
 					{ "Click to walk", { "Clic para caminar", "Haz clic o toca el mapa para caminar; doble clic para usar lo que hay" } },
-					{ "Log variable and switch changes", { "Registrar cambios de variables e interruptores", "Registra en el chat los cambios de variables e interruptores" } }
+					{ "Log variable and switch changes", { "Registrar cambios de variables e interruptores", "Registra en el chat los cambios de variables e interruptores" } },
+					{ "Variable and switch synchronization", { "Sincronizar variables e interruptores", "Sincroniza las variables e interruptores permitidos con otros jugadores" } }
 				} },
 				{ "ru", {
 					{ "Master volume", { "Общая громкость", "Громкость всего звука игры" } },
@@ -333,7 +360,8 @@ namespace Settings
 					{ "Map and tile info", { "Информация о карте и клетке", "Показывать ID карты и координаты вашей клетки" } },
 					{ "Event IDs", { "ID событий", "Показывать ID каждого события над ним" } },
 					{ "Click to walk", { "Ходьба по клику", "Нажмите на карту, чтобы идти туда; двойной клик — использовать то, что там" } },
-					{ "Log variable and switch changes", { "Журнал изменений переменных и переключателей", "Отображать изменения переменных и переключателей в чате" } }
+					{ "Log variable and switch changes", { "Журнал изменений переменных и переключателей", "Отображать изменения переменных и переключателей в чате" } },
+					{ "Variable and switch synchronization", { "Синхронизация переменных и переключателей", "Синхронизировать разрешённые переменные и переключатели с другими игроками" } }
 				} }
 			};
 			return translations;

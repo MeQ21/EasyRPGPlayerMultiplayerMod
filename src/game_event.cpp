@@ -38,6 +38,8 @@
 #include <optional>
 
 #include "multiplayer/settings.h"
+#include "multiplayer/change_logging.h"
+#include "multiplayer/sync_rules.h"
 #include "multiplayer/multiplayercharacter.h"
 
 Game_Event::Game_Event(int map_id, const lcf::rpg::Event* event) :
@@ -50,6 +52,7 @@ Game_Event::Game_Event(int map_id, const lcf::rpg::Event* event) :
 	SetY(event->y);
 
 	RefreshPage();
+	UpdateEventLoggingState();
 
 	NpcSync::registerEvent(event->ID);
 }
@@ -167,15 +170,43 @@ void Game_Event::RefreshPage() {
 	}
 
 	if (!new_page) {
+		if (page != nullptr) {
+			SetPage(nullptr, true);
+			return;
+		}
 		ClearWaitingForegroundExecution();
 		SetPaused(false);
 		SetThrough(true);
-		this->page = new_page;
 		return;
 	}
 
 	if (new_page == this->page) {
 		return;
+	}
+
+	SetPage(new_page, true);
+}
+
+bool Game_Event::SetSynchronizedPage(int pageNumber) {
+	if (pageNumber < 0 || (pageNumber > 0 && !GetPage(pageNumber))) {
+		return false;
+	}
+	return SetPage(GetPage(pageNumber), false);
+}
+
+bool Game_Event::SetPage(const lcf::rpg::EventPage* new_page, bool sync) {
+	if (new_page == page) {
+		return false;
+	}
+	if (!new_page) {
+		ClearWaitingForegroundExecution();
+		SetPaused(false);
+		SetThrough(true);
+		page = nullptr;
+		if (sync) {
+			SendEventPageSync(GetMapId(), GetId(), 0);
+		}
+		return true;
 	}
 
 	ClearWaitingForegroundExecution();
@@ -244,6 +275,10 @@ void Game_Event::RefreshPage() {
 	if (interpreter) {
 		interpreter->Clear();
 	}
+	if (sync) {
+		SendEventPageSync(GetMapId(), GetId(), GetActivePageNumber());
+	}
+	return true;
 }
 
 bool Game_Event::AreConditionsMet(const lcf::rpg::EventPage& page) {
@@ -531,7 +566,8 @@ void Game_Event::MoveTypeMultiplayer()
 }
 
 void Game_Event::MoveTypeRandom() {
-	if(Settings::npcSync && !NpcSync::isEventMovementControlledByThisClient(GetId()))
+	if(Settings::npcSync && !NpcSync::isEventMovementBlacklisted(GetId()) &&
+		!NpcSync::isEventMovementControlledByThisClient(GetId()))
 	{
 		MoveTypeMultiplayer();
 		return;
@@ -576,7 +612,8 @@ void Game_Event::MoveTypeRandom() {
 
 	SetMaxStopCountForRandom();
 
-	if(Settings::npcSync && NpcSync::isEventMovementControlledByThisClient(GetId())) 
+	if(Settings::npcSync && !NpcSync::isEventMovementBlacklisted(GetId()) &&
+		NpcSync::isEventMovementControlledByThisClient(GetId()))
 	{
 		NpcSync::sendEventPosition(GetId(), GetX(), GetY());
 	}
@@ -622,7 +659,9 @@ void Game_Event::MoveTypeCycleUpDown() {
 }
 
 void Game_Event::MoveTypeTowardsOrAwayPlayer(bool towards) {
-	if(Settings::npcSync && Settings::npcPlayerDependentMovementSync && !NpcSync::isEventMovementControlledByThisClient(GetId())) 
+	if(Settings::npcSync && Settings::npcPlayerDependentMovementSync &&
+		!NpcSync::isEventMovementBlacklisted(GetId()) &&
+		!NpcSync::isEventMovementControlledByThisClient(GetId()))
 	{
 		MoveTypeMultiplayer();
 		return;
@@ -638,7 +677,8 @@ void Game_Event::MoveTypeTowardsOrAwayPlayer(bool towards) {
 			//TO-DO: actually deretmine if npc is in sight of other players, 
 			//This requires knowing their screen position
 			//Which could be done by looking at their chracter position and map size
-			Settings::npcSync && Settings::npcPlayerDependentMovementSync;
+			Settings::npcSync && Settings::npcPlayerDependentMovementSync &&
+			!NpcSync::isEventMovementBlacklisted(GetId());
 
 	const auto prev_dir = GetDirection();
 	Game_Character* target = &GetPlayer();
@@ -694,7 +734,9 @@ void Game_Event::MoveTypeTowardsOrAwayPlayer(bool towards) {
 	}
 
 	SetMaxStopCountForStep();
-	if(Settings::npcSync && Settings::npcPlayerDependentMovementSync && NpcSync::isEventMovementControlledByThisClient(GetId())) 
+	if(Settings::npcSync && Settings::npcPlayerDependentMovementSync &&
+		!NpcSync::isEventMovementBlacklisted(GetId()) &&
+		NpcSync::isEventMovementControlledByThisClient(GetId()))
 	{
 		NpcSync::sendEventPosition(GetId(), GetX(), GetY());
 	}
@@ -710,6 +752,7 @@ void Game_Event::MoveTypeAwayFromPlayer() {
 
 AsyncOp Game_Event::Update(bool resume_async) {
 	if (!data()->active || (!resume_async && page == NULL)) {
+		UpdateEventLoggingState();
 		return {};
 	}
 
@@ -726,19 +769,82 @@ AsyncOp Game_Event::Update(bool resume_async) {
 
 		// Suspend due to async op ...
 		if (interpreter->IsAsyncPending()) {
+			UpdateEventLoggingState();
 			return interpreter->GetAsyncOp();
 		}
 
 		// RPG_RT only exits if active is false here, but not if there is
 		// no active page...
 		if (!data()->active) {
+			UpdateEventLoggingState();
 			return {};
 		}
 	}
 
 	Game_Character::Update();
+	UpdateEventLoggingState();
 
 	return {};
+}
+
+int Game_Event::GetActivePageNumber() const {
+	if (!page) {
+		return 0;
+	}
+	for (size_t i = 0; i < event->pages.size(); ++i) {
+		if (&event->pages[i] == page) {
+			return static_cast<int>(i) + 1;
+		}
+	}
+	return 0;
+}
+
+void Game_Event::UpdateEventLoggingState() {
+	const int currentPage = GetActivePageNumber();
+	const int currentFacing = GetFacing();
+	const int currentX = GetX();
+	const int currentY = GetY();
+	if (!eventLoggingStateInitialized) {
+		eventLoggingStateInitialized = true;
+		lastLoggedPage = currentPage;
+		lastLoggedFacing = currentFacing;
+		lastLoggedX = currentX;
+		lastLoggedY = currentY;
+		return;
+	}
+
+	const bool pageChanged = currentPage != lastLoggedPage;
+	const bool facingChanged = currentFacing != lastLoggedFacing;
+	const bool positionChanged = currentX != lastLoggedX || currentY != lastLoggedY;
+	if (pageChanged || facingChanged || positionChanged) {
+		const std::string name(GetName());
+		if (pageChanged) {
+			const std::string oldPage = lastLoggedPage == 0 ? "none" : std::to_string(lastLoggedPage);
+			const std::string newPage = currentPage == 0 ? "none" : std::to_string(currentPage);
+			LogEventChange(GetMapId(), GetId(), name, "page", oldPage, newPage);
+		}
+		if (facingChanged) {
+			static constexpr const char* directionNames[] = {
+				"up", "right", "down", "left", "up-right", "down-right", "down-left", "up-left"
+			};
+			const auto directionName = [](int direction) {
+				return direction >= 0 && direction < 8
+					? std::string(directionNames[direction])
+					: std::to_string(direction);
+			};
+			LogEventChange(GetMapId(), GetId(), name, "facing",
+				directionName(lastLoggedFacing), directionName(currentFacing));
+		}
+		if (positionChanged) {
+			const std::string oldPosition = std::to_string(lastLoggedX) + "," + std::to_string(lastLoggedY);
+			const std::string newPosition = std::to_string(currentX) + "," + std::to_string(currentY);
+			LogEventChange(GetMapId(), GetId(), name, "position", oldPosition, newPosition);
+		}
+	}
+	lastLoggedPage = currentPage;
+	lastLoggedFacing = currentFacing;
+	lastLoggedX = currentX;
+	lastLoggedY = currentY;
 }
 
 const lcf::rpg::EventPage* Game_Event::GetPage(int page) const {

@@ -3,6 +3,7 @@
 #include <utility>
 #include <optional>
 #include <unordered_map>
+#include <vector>
 
 class MultiplayerCharacter;
 class Game_Event;
@@ -17,6 +18,8 @@ namespace NpcSync {
 	// Checks if the current client has control over the movement of the specified event.
 	// Returns true if the current client controls the movement of the event, false otherwise.
 	bool isEventMovementControlledByThisClient(uint16_t eventId);
+	bool isEventMovementBlacklisted(uint16_t eventId);
+	void refreshEventMovementBlacklist(const std::vector<uint16_t>& unblacklistedEventIds);
 	// Sets whether the current client should control the movement of the specified event.
 	void setEventMovementControl(uint16_t eventId, bool control);
 	// Releases control of all events owned by the current client.

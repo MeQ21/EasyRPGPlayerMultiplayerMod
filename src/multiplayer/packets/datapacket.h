@@ -84,6 +84,10 @@ struct DataPacketSlot
 		battleaction,
 		battleleave,
 		battleatb,
+		variablesync,
+		switchsync,
+		eventpagesync,
+		syncrulesupdate,
 		lastSlot //
 	};
 };
