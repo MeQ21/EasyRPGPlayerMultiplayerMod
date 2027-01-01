@@ -64,6 +64,7 @@
 #include "multiplayer/multiplayercharacter.h"
 #include "multiplayer/npc_sync.h"
 #include "multiplayer/settings.h"
+#include "multiplayer/sync_rules.h"
 
 namespace {
 	// Intended bad value, Game_Map::Init sets them correctly
@@ -426,6 +427,8 @@ void Game_Map::CreateMapEvents() {
 		events.emplace_back(GetMapId(), &ev);
 		AddEventToCache(ev);
 	}
+	ApplyPendingEventPageSync();
+	SendInitialEventPageSync();
 }
 
 void Game_Map::AddEventToCache(const lcf::rpg::Event& ev) {

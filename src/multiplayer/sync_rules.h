@@ -11,6 +11,7 @@ bool IsEventMovementBlacklisted(int mapId, int eventId);
 void ApplyVariableSync(int id, int32_t value);
 void ApplySwitchSync(int id, bool value);
 void ApplyEventPageSync(int eventId, int page);
+void ApplyPendingEventPageSync();
 void SendVariableSyncChange(int id, int32_t oldValue, int32_t value);
 void SendSwitchSyncChange(int id, bool oldValue, bool value);
 void SendEventPageSync(int mapId, int eventId, int page);
