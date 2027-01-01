@@ -34,6 +34,7 @@ namespace Settings
 	bool mapInfoDisplay = false;
 	bool eventIds = false;
 	bool clickToWalk = true;
+	bool logVariableSwitchChanges = false;
 	int chatBubbleFadeFrames = 60;
 	int chatBubbleFramesBeforeFade = 60;
 	int chatBubbleFloatSpeed = 4;
@@ -206,7 +207,8 @@ namespace Settings
 			{ "Path debugging", "Show path distances on passable tiles and X on impassable tiles", SettingType::Switch, &pathDebugging },
 			{ "Map and tile info", "Show the current map ID and your tile coordinates", SettingType::Switch, &mapInfoDisplay },
 			{ "Event IDs", "Show each event's ID above the event", SettingType::Switch, &eventIds },
-			{ "Click to walk", "Click or tap the map to walk there; double click to use what is there", SettingType::Switch, &clickToWalk }
+			{ "Click to walk", "Click or tap the map to walk there; double click to use what is there", SettingType::Switch, &clickToWalk },
+			{ "Log variable and switch changes", "Log variable and switch changes to chat", SettingType::Switch, &logVariableSwitchChanges }
 		};
 		return items;
 	}
@@ -300,7 +302,8 @@ namespace Settings
 					{ "Path debugging", { "Depuración de rutas", "Muestra distancias alcanzables y casillas no transitables" } },
 					{ "Map and tile info", { "Información de mapa y casilla", "Muestra el ID del mapa actual y tus coordenadas de casilla" } },
 					{ "Event IDs", { "IDs de eventos", "Muestra el ID de cada evento encima del evento" } },
-					{ "Click to walk", { "Clic para caminar", "Haz clic o toca el mapa para caminar; doble clic para usar lo que hay" } }
+					{ "Click to walk", { "Clic para caminar", "Haz clic o toca el mapa para caminar; doble clic para usar lo que hay" } },
+					{ "Log variable and switch changes", { "Registrar cambios de variables e interruptores", "Registra en el chat los cambios de variables e interruptores" } }
 				} },
 				{ "ru", {
 					{ "Master volume", { "Общая громкость", "Громкость всего звука игры" } },
@@ -329,7 +332,8 @@ namespace Settings
 					{ "Path debugging", { "Отладка пути", "Показывать достижимые расстояния и непроходимые клетки" } },
 					{ "Map and tile info", { "Информация о карте и клетке", "Показывать ID карты и координаты вашей клетки" } },
 					{ "Event IDs", { "ID событий", "Показывать ID каждого события над ним" } },
-					{ "Click to walk", { "Ходьба по клику", "Нажмите на карту, чтобы идти туда; двойной клик — использовать то, что там" } }
+					{ "Click to walk", { "Ходьба по клику", "Нажмите на карту, чтобы идти туда; двойной клик — использовать то, что там" } },
+					{ "Log variable and switch changes", { "Журнал изменений переменных и переключателей", "Отображать изменения переменных и переключателей в чате" } }
 				} }
 			};
 			return translations;

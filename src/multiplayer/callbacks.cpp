@@ -264,6 +264,10 @@ EMSCRIPTEN_BINDINGS(my_module) {
 	emscripten::function("mutePlayer", &mutePlayerById);
 	emscripten::function("unmutePlayer", &unmutePlayerById);
 	emscripten::function("setMutedPlayers", &setMutedPlayers);
+	emscripten::function("muteVariableForCurrentMap", &MuteVariableForCurrentMap);
+	emscripten::function("muteSwitchForCurrentMap", &MuteSwitchForCurrentMap);
+	emscripten::function("getMutedVariableList", &GetMutedVariableList);
+	emscripten::function("getMutedSwitchList", &GetMutedSwitchList);
 	emscripten::function("getPartyState", &MultiplayerParty::GetPartyStateJson);
 	emscripten::function("reconnect", &ConnectionReconnect);
 }

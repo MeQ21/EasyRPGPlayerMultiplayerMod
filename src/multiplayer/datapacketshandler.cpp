@@ -40,18 +40,15 @@
 #include <emscripten.h>
 #endif
 
-namespace
+void ShowSystemMessage(const std::string& message)
 {
-	void ShowSystemMessage(const std::string& message)
-	{
-		#ifdef __EMSCRIPTEN__
-		EM_ASM({
-			window.parent.EasyRPGMultiplayer.showSystemMessage(UTF8ToString($0));
-		}, message.c_str());
-		#else
-		Chat_Integrated::showInfo(message);
-		#endif
-	}
+	#ifdef __EMSCRIPTEN__
+	EM_ASM({
+		window.parent.EasyRPGMultiplayer.showSystemMessage(UTF8ToString($0));
+	}, message.c_str());
+	#else
+	Chat_Integrated::showInfo(message);
+	#endif
 }
 
 void ShowConnectionInfo(uint64_t accountId, bool joined)
