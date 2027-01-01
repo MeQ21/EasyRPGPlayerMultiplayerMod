@@ -11,6 +11,7 @@
 #include "async_handler.h"
 #include "nametags.h"
 #include "teleport_finder.h"
+#include "event_id_display.h"
 #include <algorithm>
 #include <cmath>
 #include "settings.h"
@@ -698,6 +699,7 @@ void MultiplayerCharacter::OnMapDispose()
 {
 	ClearCharacters();
 	Multiplayer::ClearTeleportDirections();
+	clearEventIdsDisplay();
 }
 
 int MultiplayerCharacter::GetPlayerCount() 

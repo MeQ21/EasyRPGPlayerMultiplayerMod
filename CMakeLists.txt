@@ -595,6 +595,8 @@ add_library(${PROJECT_NAME} OBJECT
 	src/multiplayer/playertracker.cpp
 	src/multiplayer/teleport_finder.h
 	src/multiplayer/teleport_finder.cpp
+	src/multiplayer/event_id_display.h
+	src/multiplayer/event_id_display.cpp
 )
 
 # Multiplayer mod

@@ -13,6 +13,7 @@
 #endif
 #include "settings.h"
 #include "multiplayerstate.h"
+#include "event_id_display.h"
 #include "textbubble.h"
 #include "typingbubble.h"
 #include "main_data.h"
@@ -242,6 +243,7 @@ void MultiplayerUpdate()
 	NpcSync::update();
 	updateOwnNametag();
 	updateMapInfoDisplay();
+	updateEventIdsDisplay();
 	UpdateOwnTextBubbles();
 	UpdateOwnTyping();
 	Chat_Integrated::update();

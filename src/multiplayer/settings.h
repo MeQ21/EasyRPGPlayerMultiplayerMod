@@ -40,6 +40,7 @@ namespace Settings
 	extern bool mapTeleportLabels;
 	extern bool pathDebugging;
 	extern bool mapInfoDisplay;
+	extern bool eventIds;
 	extern bool clickToWalk;
 
 	enum class SettingType { Switch, Range, Action };

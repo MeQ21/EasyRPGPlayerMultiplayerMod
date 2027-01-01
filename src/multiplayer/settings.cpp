@@ -32,6 +32,7 @@ namespace Settings
 	bool mapTeleportLabels = true;
 	bool pathDebugging = false;
 	bool mapInfoDisplay = false;
+	bool eventIds = false;
 	bool clickToWalk = true;
 	int chatBubbleFadeFrames = 60;
 	int chatBubbleFramesBeforeFade = 60;
@@ -204,6 +205,7 @@ namespace Settings
 			{ "Map teleport labels", "Show teleport destination names on the map", SettingType::Switch, &mapTeleportLabels },
 			{ "Path debugging", "Show path distances on passable tiles and X on impassable tiles", SettingType::Switch, &pathDebugging },
 			{ "Map and tile info", "Show the current map ID and your tile coordinates", SettingType::Switch, &mapInfoDisplay },
+			{ "Event IDs", "Show each event's ID above the event", SettingType::Switch, &eventIds },
 			{ "Click to walk", "Click or tap the map to walk there; double click to use what is there", SettingType::Switch, &clickToWalk }
 		};
 		return items;
@@ -297,6 +299,7 @@ namespace Settings
 					{ "Map teleport labels", { "Nombres de teletransporte en mapa", "Muestra los nombres de destino de los teletransportes en el mapa" } },
 					{ "Path debugging", { "Depuración de rutas", "Muestra distancias alcanzables y casillas no transitables" } },
 					{ "Map and tile info", { "Información de mapa y casilla", "Muestra el ID del mapa actual y tus coordenadas de casilla" } },
+					{ "Event IDs", { "IDs de eventos", "Muestra el ID de cada evento encima del evento" } },
 					{ "Click to walk", { "Clic para caminar", "Haz clic o toca el mapa para caminar; doble clic para usar lo que hay" } }
 				} },
 				{ "ru", {
@@ -325,6 +328,7 @@ namespace Settings
 					{ "Map teleport labels", { "Подписи телепортов на карте", "Показывать названия мест назначения телепортов на карте" } },
 					{ "Path debugging", { "Отладка пути", "Показывать достижимые расстояния и непроходимые клетки" } },
 					{ "Map and tile info", { "Информация о карте и клетке", "Показывать ID карты и координаты вашей клетки" } },
+					{ "Event IDs", { "ID событий", "Показывать ID каждого события над ним" } },
 					{ "Click to walk", { "Ходьба по клику", "Нажмите на карту, чтобы идти туда; двойной клик — использовать то, что там" } }
 				} }
 			};
