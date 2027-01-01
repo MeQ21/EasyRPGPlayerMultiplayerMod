@@ -20,7 +20,6 @@
 #include "main_data.h"
 #include "drawable_mgr.h"
 #include "scene.h"
-#include "game_map.h"
 #include "chat_integrated.h"
 #include "game_switches.h"
 #include "game_variables.h"
@@ -161,36 +160,28 @@ void UpdateOwnTextBubbles()
 
 namespace {
 bool multiplayerStarted = false;
-using MapMutes = std::map<int, std::map<int, std::string>>;
-MapMutes mutedVariables;
-MapMutes mutedSwitches;
+using MuteSet = std::map<int, std::string>;
+MuteSet mutedVariables;
+MuteSet mutedSwitches;
 Game_Switches* hookedSwitches = nullptr;
 Game_Switches::WriteHook previousSwitchWriteHook = nullptr;
 Game_Variables* hookedVariables = nullptr;
 Game_Variables::WriteHook previousVariableWriteHook = nullptr;
 std::unordered_map<int, bool> lastSwitchValues;
 
-bool IsMutedForCurrentMap(const MapMutes& mutes, int id)
+bool IsMuted(const MuteSet& mutes, int id)
 {
-	const auto map = mutes.find(Game_Map::GetMapId());
-	return map != mutes.end() && map->second.find(id) != map->second.end();
+	return mutes.find(id) != mutes.end();
 }
 
-std::string SerializeMuteList(const MapMutes& mutes, bool allMaps)
+std::string SerializeMuteList(const MuteSet& mutes)
 {
 	nlohmann::json result = nlohmann::json::array();
-	const int currentMapId = Game_Map::GetMapId();
-	for (const auto& [mapId, entries] : mutes) {
-		if (!allMaps && mapId != currentMapId) {
-			continue;
-		}
-		for (const auto& [id, description] : entries) {
-			result.push_back({
-				{ "mapId", mapId },
-				{ "id", id },
-				{ "description", description }
-			});
-		}
+	for (const auto& [id, description] : mutes) {
+		result.push_back({
+			{ "id", id },
+			{ "description", description }
+		});
 	}
 	return result.dump();
 }
@@ -210,7 +201,7 @@ void OnSwitchChanged(int id)
 	const bool oldValue = previous != lastSwitchValues.end() && previous->second;
 	lastSwitchValues[id] = value;
 	if (!multiplayerStarted || !Settings::logVariableSwitchChanges ||
-		oldValue == value || IsMutedForCurrentMap(mutedSwitches, id)) {
+		oldValue == value || IsMuted(mutedSwitches, id)) {
 		return;
 	}
 
@@ -232,7 +223,7 @@ bool OnVariableChanged(int id, Game_Variables::Var_t value)
 	}
 
 	if (multiplayerStarted && Settings::logVariableSwitchChanges &&
-		!IsMutedForCurrentMap(mutedVariables, id) &&
+		!IsMuted(mutedVariables, id) &&
 		Main_Data::game_variables && oldValue != value) {
 		std::string name(Main_Data::game_variables->GetName(id));
 		std::string label = "Variable #" + std::to_string(id);
@@ -265,34 +256,32 @@ void InstallChangeLogHooks()
 }
 }
 
-bool MuteVariableForCurrentMap(int id, const std::string& description)
+bool MuteVariable(int id, const std::string& description)
 {
-	const int mapId = Game_Map::GetMapId();
-	if (id <= 0 || mapId <= 0) {
+	if (id <= 0) {
 		return false;
 	}
-	mutedVariables[mapId][id] = description;
+	mutedVariables[id] = description;
 	return true;
 }
 
-bool MuteSwitchForCurrentMap(int id, const std::string& description)
+bool MuteSwitch(int id, const std::string& description)
 {
-	const int mapId = Game_Map::GetMapId();
-	if (id <= 0 || mapId <= 0) {
+	if (id <= 0) {
 		return false;
 	}
-	mutedSwitches[mapId][id] = description;
+	mutedSwitches[id] = description;
 	return true;
 }
 
-std::string GetMutedVariableList(bool allMaps)
+std::string GetMutedVariableList()
 {
-	return SerializeMuteList(mutedVariables, allMaps);
+	return SerializeMuteList(mutedVariables);
 }
 
-std::string GetMutedSwitchList(bool allMaps)
+std::string GetMutedSwitchList()
 {
-	return SerializeMuteList(mutedSwitches, allMaps);
+	return SerializeMuteList(mutedSwitches);
 }
 
 bool IsMultiplayerStarted()
@@ -392,5 +381,7 @@ void MultiplayerUpdate()
 void MultiplayerClose() 
 {
 	ConnectionClose();
+	mutedVariables.clear();
+	mutedSwitches.clear();
 	multiplayerStarted = false;
 }
