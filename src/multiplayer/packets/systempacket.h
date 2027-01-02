@@ -17,7 +17,7 @@ struct OSystemPacket : ODataPacket
 	OSystemPacket(std::string_view systemname)
 	{
 		this->flags = DataPacketFlag::broadcastForMap | DataPacketFlag::saveForPlayer;
-		this->systemId = AsyncHandler::GetResourceId("system", systemname);
+		this->systemId = static_cast<uint16_t>(AsyncHandler::GetResourceId("system", systemname));
 		this->slot = DataPacketSlot::system;
 	}
 };

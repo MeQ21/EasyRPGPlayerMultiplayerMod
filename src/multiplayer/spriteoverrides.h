@@ -34,8 +34,8 @@ struct SpriteOverride
 struct SpriteOverrideSet
 {
 	static constexpr size_t kMaxRules = 128;
-	// Sheet names travel in the sprite packet, which holds 63 characters
-	static constexpr size_t kMaxSheetName = 63;
+	// Maximum length of a sheet name (including cross-game prefix)
+	static constexpr size_t kMaxSheetName = 128;
 
 	std::vector<SpriteOverride> rules;
 

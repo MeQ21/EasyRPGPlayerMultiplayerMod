@@ -11,7 +11,8 @@ OCustomFramesPacket::OCustomFramesPacket(const std::string& sheet, const std::ve
 	this->sheetId = 0;
 	memset(this->frames, 0, sizeof(this->frames));
 
-	const uint16_t resolvedId = sheet.empty() ? 0 : AsyncHandler::GetResourceId("charset", sheet);
+	const uint32_t rawId = sheet.empty() ? 0 : AsyncHandler::GetResourceId("charset", sheet);
+	const uint16_t resolvedId = rawId > 0xFFFF ? 0 : static_cast<uint16_t>(rawId);
 	const size_t count = (resolvedId == 0) ? 0 : std::min<size_t>(frame_list.size(), CustomFrameSet::kMaxFrames);
 	this->count = static_cast<uint8_t>(count);
 	if (count == 0)

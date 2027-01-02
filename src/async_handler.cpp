@@ -47,7 +47,7 @@ namespace {
 	std::unordered_map<std::string, FileRequestAsync> async_requests;
 	std::unordered_map<std::string, std::string> file_mapping;
 	std::unordered_map<std::string, std::vector<std::string>> id_to_resource;
-	std::unordered_map<std::string, std::unordered_map<std::string, uint16_t>> resource_to_id;
+	std::unordered_map<std::string, std::unordered_map<std::string, uint32_t>> resource_to_id;
 	int next_id = 0;
 #ifdef __EMSCRIPTEN__
 	int index_version = 1;
@@ -261,20 +261,21 @@ void AsyncHandler::BuildResourceIndex(const std::unordered_map<std::string, std:
 		auto& names = group.second;
 		std::sort(names.begin(), names.end());
 		names.erase(std::unique(names.begin(), names.end()), names.end());
-		if (names.size() > 0xFFFF) {
-			Output::Warning("AsyncHandler: category '{}' has {} entries, truncating to 65535", group.first, names.size());
-			names.resize(0xFFFF);
+		const size_t max_entries = (group.first == "charset") ? 0x1FFFFF : 0xFFFF;
+		if (names.size() > max_entries) {
+			Output::Warning("AsyncHandler: category '{}' has {} entries, truncating to {}", group.first, names.size(), max_entries);
+			names.resize(max_entries);
 		}
 		auto& to_id = resource_to_id[group.first];
 		to_id.reserve(names.size());
 		for (size_t i = 0; i < names.size(); ++i) {
-			to_id[names[i]] = static_cast<uint16_t>(i + 1);
+			to_id[names[i]] = static_cast<uint32_t>(i + 1);
 		}
 		id_to_resource[group.first] = std::move(names);
 	}
 }
 
-uint16_t AsyncHandler::GetResourceId(std::string_view category, std::string_view name) {
+uint32_t AsyncHandler::GetResourceId(std::string_view category, std::string_view name) {
 	if (name.empty()) {
 		return 0;
 	}
@@ -291,7 +292,7 @@ uint16_t AsyncHandler::GetResourceId(std::string_view category, std::string_view
 	return it->second;
 }
 
-std::string AsyncHandler::GetResourceName(std::string_view category, uint16_t id) {
+std::string AsyncHandler::GetResourceName(std::string_view category, uint32_t id) {
 	if (id == 0) {
 		return {};
 	}

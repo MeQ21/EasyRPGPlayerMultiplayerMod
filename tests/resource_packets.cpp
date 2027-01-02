@@ -74,13 +74,17 @@ TEST_CASE("SpriteSoundSystemCustomFramesPackets") {
 	};
 	AsyncHandler::BuildResourceIndex(mapping);
 
-	// SpritePacket: 3 LSB = index (0..7), upper 13 bits = charset resource ID
-	REQUIRE_EQ(sizeof(ISpritePacket), sizeof(IDataPacket) + sizeof(uint16_t));
+	// SpritePacket: 3 LSB = index (0..7), upper 21 bits = charset resource ID (3 bytes total)
+	REQUIRE_EQ(sizeof(ISpritePacket), sizeof(IDataPacket) + 3);
 	for (unsigned int idx = 0; idx < 8; ++idx) {
 		OSpritePacket out("Ib", idx);
-		REQUIRE_EQ(out.packed & 0x7, idx);
-		REQUIRE_EQ(out.packed >> 3, 2); // "ib" is 2nd after "hero"
-		REQUIRE_EQ(AsyncHandler::GetResourceName("charset", out.packed >> 3), "ib");
+		const uint32_t packed =
+			static_cast<uint32_t>(out.packed[0]) |
+			(static_cast<uint32_t>(out.packed[1]) << 8) |
+			(static_cast<uint32_t>(out.packed[2]) << 16);
+		REQUIRE_EQ(packed & 0x7, idx);
+		REQUIRE_EQ(packed >> 3, 2); // "ib" is 2nd after "hero"
+		REQUIRE_EQ(AsyncHandler::GetResourceName("charset", packed >> 3), "ib");
 	}
 
 	// SoundPacket

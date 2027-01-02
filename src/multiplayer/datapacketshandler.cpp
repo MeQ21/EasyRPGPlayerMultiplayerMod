@@ -163,8 +163,12 @@ void HandleDataPacket(unsigned char* packetData, int byteLength)
 			return;
 		ISpritePacket sprite;
 		memcpy(&sprite, packetData, sizeof(ISpritePacket));
-		const uint16_t resourceId = sprite.packed >> 3;
-		const unsigned int index = sprite.packed & 0x7;
+		const uint32_t packedValue =
+			static_cast<uint32_t>(sprite.packed[0]) |
+			(static_cast<uint32_t>(sprite.packed[1]) << 8) |
+			(static_cast<uint32_t>(sprite.packed[2]) << 16);
+		const uint32_t resourceId = packedValue >> 3;
+		const unsigned int index = packedValue & 0x7;
 		const std::string sheetName = AsyncHandler::GetResourceName("charset", resourceId);
 		dataOwnerCharacter->SetSpriteGraphic(sheetName, index);
 	}

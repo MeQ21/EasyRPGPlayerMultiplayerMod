@@ -102,23 +102,23 @@ namespace AsyncHandler {
 	void SaveFilesystem();
 
 	/**
-	 * Builds deterministic 16-bit resource ID tables from a file_mapping
+	 * Builds deterministic resource ID tables from a file_mapping
 	 * (normalized lowercase "category/name" -> relative path).
 	 * Called automatically by CreateRequestMapping.
 	 */
 	void BuildResourceIndex(const std::unordered_map<std::string, std::string>& mapping);
 
 	/**
-	 * Returns the deterministic 16-bit resource ID for a resource in the given
+	 * Returns the deterministic resource ID for a resource in the given
 	 * category (e.g. "charset", "sound", "system", "faceset"), or 0 if empty/not found.
 	 */
-	uint16_t GetResourceId(std::string_view category, std::string_view name);
+	uint32_t GetResourceId(std::string_view category, std::string_view name);
 
 	/**
-	 * Returns the resource name for a 16-bit resource ID in the given category,
+	 * Returns the resource name for a resource ID in the given category,
 	 * or empty string if id is 0 or out of range.
 	 */
-	std::string GetResourceName(std::string_view category, uint16_t id);
+	std::string GetResourceName(std::string_view category, uint32_t id);
 }
 
 using FileRequestBinding = std::shared_ptr<int>;

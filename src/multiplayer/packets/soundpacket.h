@@ -23,7 +23,7 @@ struct OSoundPacket : ODataPacket
 	OSoundPacket(const lcf::rpg::Sound& sound)
 	{
 		this->flags = DataPacketFlag::broadcastForMap;
-		this->soundId = AsyncHandler::GetResourceId("sound", sound.name);
+		this->soundId = static_cast<uint16_t>(AsyncHandler::GetResourceId("sound", sound.name));
 		this->volume = sound.volume;
 		this->balance = sound.balance;
 		this->tempo = sound.tempo;

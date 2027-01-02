@@ -49,8 +49,8 @@ OActorInfoPacket::OActorInfoPacket(Game_Actor* actor, int partyIndex)
 	}
 	this->statesCount = count;
 
-	this->spriteResourceId = AsyncHandler::GetResourceId("charset", actor->GetSpriteName());
-	this->faceResourceId = AsyncHandler::GetResourceId("faceset", actor->GetFaceName());
+	this->spriteResourceId = static_cast<uint16_t>(AsyncHandler::GetResourceId("charset", actor->GetSpriteName()));
+	this->faceResourceId = static_cast<uint16_t>(AsyncHandler::GetResourceId("faceset", actor->GetFaceName()));
 	CopyCString(title, actor_title_max_length, actor->GetTitle());
 	CopyCString(name, actor_name_max_length, actor->GetName());
 }
