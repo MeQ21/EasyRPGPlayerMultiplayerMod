@@ -107,6 +107,7 @@ public:
 	std::set<uint64_t> GetMyCoopParty();
 	
 	static std::shared_ptr<MultiplayerCharacter> GetPlayer(uint64_t id);
+	static void RequestPushInFront(const Game_Player& player);
 	
 	static std::map<uint64_t, std::shared_ptr<MultiplayerCharacter>> characters;
 

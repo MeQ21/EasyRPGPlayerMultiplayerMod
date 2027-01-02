@@ -62,6 +62,7 @@ public:
 
 	bool TriggerEventAt(int x, int y, bool triggered_by_decision_key, bool face_player);
 	bool TriggerActionEvent();
+	bool CanBeMultiplayerPushed() const;
 
 	/**
 	 * Runs touch/collision events on the tile in front of the player, the same

@@ -6,12 +6,15 @@
 #include "sync_rules.h"
 #include "game_map.h"
 #include "game_event.h"
+#include "game_player.h"
+#include "main_data.h"
 #include "packets/datapacket.h"
 #include "packets/positionpacket.h"
 #include "packets/movespeedpacket.h"
 #include "packets/facingpacket.h"
 #include "packets/spritepacket.h"
 #include "packets/jumppacket.h"
+#include "packets/playerpushpacket.h"
 #include "packets/soundpacket.h"
 #include "packets/spritebitmappacket.h"
 #include "packets/customframespacket.h"
@@ -214,9 +217,48 @@ void HandleDataPacket(unsigned char* packetData, int byteLength)
 			return;
 		IJumpPacket jump;
 		memcpy(&jump, packetData, sizeof(IJumpPacket));
-		dataOwnerCharacter->Jump(jump.x, jump.y);
+		unsigned int x;
+		unsigned int y;
+		unsigned int covered;
+		unpackIJumpPacket(x, y, covered, jump);
+		dataOwnerCharacter->Jump(x, y);
+		dataOwnerCharacter->SetCovered(covered != 0);
 	}
 	break;
+	case DataPacketSlot::playerpushrequest:
+		if (sizeof(IPlayerPushRequestPacket) != byteLength
+				|| !Settings::playerCollision
+				|| packetHeader.ownerId == MultiplayerParty::GetOwnPlayerId()
+				|| packetHeader.ownerId == 0
+				|| !Main_Data::game_player
+				|| !Main_Data::game_player->CanBeMultiplayerPushed()
+				|| !dataOwnerCharacter || !dataOwnerCharacter->IsConfirmed()) {
+			return;
+		}
+		{
+			IPlayerPushRequestPacket request;
+			memcpy(&request, packetData, sizeof(request));
+			if (request.targetId != MultiplayerParty::GetOwnPlayerId()
+					|| request.direction > Game_Character::Left) {
+				return;
+			}
+
+			const int expected_x = Game_Map::RoundX(
+				dataOwnerCharacter->GetX() + Game_Character::GetDxFromDirection(request.direction));
+			const int expected_y = Game_Map::RoundY(
+				dataOwnerCharacter->GetY() + Game_Character::GetDyFromDirection(request.direction));
+			if (expected_x != Game_Map::RoundX(Main_Data::game_player->GetX())
+					|| expected_y != Game_Map::RoundY(Main_Data::game_player->GetY())) {
+				return;
+			}
+
+			Main_Data::game_player->Jump(
+				Game_Map::RoundX(Main_Data::game_player->GetX()
+					+ Game_Character::GetDxFromDirection(request.direction)),
+				Game_Map::RoundY(Main_Data::game_player->GetY()
+					+ Game_Character::GetDyFromDirection(request.direction)));
+		}
+		break;
 
 	case DataPacketSlot::hidesprite:
 	if(dataOwnerCharacter.get()) 

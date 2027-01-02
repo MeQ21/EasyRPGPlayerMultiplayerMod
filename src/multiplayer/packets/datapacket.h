@@ -88,6 +88,7 @@ struct DataPacketSlot
 		switchsync,
 		eventpagesync,
 		syncrulesupdate,
+		playerpushrequest,
 		lastSlot //
 	};
 };

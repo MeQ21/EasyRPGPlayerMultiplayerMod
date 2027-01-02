@@ -16,10 +16,13 @@
 #include <cmath>
 #include "settings.h"
 #include "multiplayerstate.h"
+#include "multiplayerparty.h"
 #include "nametagscache.h"
 #include "tilemap_layer.h"
 #include "player.h"
 #include "utils.h"
+#include "connection.h"
+#include "packets/playerpushpacket.h"
 #include <lcf/data.h>
 #include <lcf/reader_util.h>
 #include <limits>
@@ -550,6 +553,29 @@ std::shared_ptr<MultiplayerCharacter> MultiplayerCharacter::GetPlayer(uint64_t i
 		return std::shared_ptr<MultiplayerCharacter>(nullptr);
 	
 	return (*characterIterator).second;
+}
+
+void MultiplayerCharacter::RequestPushInFront(const Game_Player& player)
+{
+	if (!Settings::playerCollision) {
+		return;
+	}
+
+	const int target_x = Game_Map::RoundX(
+		player.GetX() + Game_Character::GetDxFromDirection(player.GetDirection()));
+	const int target_y = Game_Map::RoundY(
+		player.GetY() + Game_Character::GetDyFromDirection(player.GetDirection()));
+	for (const auto& entry : characters) {
+		const auto& other = entry.second;
+		if (!other || !other->IsConfirmed() || !other->IsVisible()
+				|| Game_Map::RoundX(other->GetX()) != target_x
+				|| Game_Map::RoundY(other->GetY()) != target_y) {
+			continue;
+		}
+
+		sendPacket(OPlayerPushRequestPacket(entry.first, static_cast<unsigned char>(player.GetDirection())));
+		return;
+	}
 }
 
 void MultiplayerCharacter::ClearCharacters() 

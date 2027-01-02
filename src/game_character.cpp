@@ -48,6 +48,7 @@
 #include "multiplayer/packets/hidespritepacket.h"
 #include "multiplayer/packets/transparencypacket.h"
 #include "multiplayer/multiplayerstate.h"
+#include "multiplayer/npc_sync.h"
 
 Game_Character::Game_Character(Type type, lcf::rpg::SaveMapEventBase* d) :
 	_type(type), _data(d)
@@ -893,7 +894,9 @@ bool Game_Character::Jump(int x, int y) {
 	SetRemainingStep(SCREEN_TILE_SIZE);
 
 	//Multiplayer
-	if(GetType() == Player) sendPacket(OJumpPacket(x, y));
+	if (GetType() == Player) {
+		sendPacket(OJumpPacket(x, y, NpcSync::isCoveredAt(x, y)));
+	}
 
 	return true;
 }

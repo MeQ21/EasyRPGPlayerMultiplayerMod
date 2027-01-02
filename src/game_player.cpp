@@ -50,6 +50,7 @@
 //Multiplayer mod:
 #include "multiplayer/connection.h"
 #include "multiplayer/multiplayerstate.h"
+#include "multiplayer/multiplayercharacter.h"
 #include "multiplayer/packets/positionpacket.h"
 #include "multiplayer/packets/facingpacket.h"
 
@@ -382,6 +383,7 @@ void Game_Player::UpdateNextMovementAction() {
 	if (IsStopping()) {
 		if (Input::IsTriggered(Input::DECISION)) {
 			if (!GetOnOffVehicle()) {
+				MultiplayerCharacter::RequestPushInFront(*this);
 				CheckActionEvent();
 			}
 		}
@@ -474,6 +476,15 @@ bool Game_Player::CheckActionEvent() {
 		got_action |= CheckEventTriggerThere({lcf::rpg::EventPage::Trigger_action}, front_x, front_y, true);
 	}
 	return result || got_action;
+}
+
+bool Game_Player::CanBeMultiplayerPushed() const {
+	return Scene::instance && Scene::instance->type == Scene::Map
+		&& IsStopping() && !IsPaused() && !IsMoveRouteOverwritten()
+		&& !Game_Message::IsMessageActive()
+		&& !Game_Map::GetInterpreter().IsRunning() && !Game_Map::IsAnyEventStarting()
+		&& !IsPendingTeleport() && !IsMenuCalling() && !IsEncounterCalling()
+		&& !InVehicle() && !IsBoardingOrUnboarding() && !IsFlying();
 }
 
 bool Game_Player::TriggerActionEvent() {
